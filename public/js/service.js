@@ -16,7 +16,11 @@ const STATE = {
   uyeler: [],           // linkin bağlı olduğu listeler (dönemler)
   donem: null,          // seçili liste
   materialsCache: {},   // donemId -> malzeme listesi
+  materialsSurum: {},   // donemId -> malzeme listesi sürümü
   materials: [],
+  listPage: 1,
+  listPageSize: 200,
+  listSignature: '',
   branslar: [],
   requests: {},
   requestInfo: {},
@@ -112,11 +116,12 @@ async function listeAc(donemId) {
   const u = uyeBul(donemId) || STATE.uyeler[0];
   if (!u) { showError('Bu link hiçbir listeye bağlı değil.'); return; }
 
-  if (!STATE.materialsCache[u.donemId]) {
-    STATE.materialsCache[u.donemId] = await api.listMaterials(u.donemId);
-  }
+  const surum = String(u.malzemeUpdatedAt || '');
+  // listMaterials sürüm/önbellek kontrolünü kendisi yapar; eski veride 10 dk TTL uygular.
+  STATE.materialsCache[u.donemId] = await api.listMaterials(u.donemId, { updatedAt: surum });
+  STATE.materialsSurum[u.donemId] = surum;
 
-  STATE.donem = { id: u.donemId, ad: u.ad, aySure: u.aySure };
+  STATE.donem = { id: u.donemId, ad: u.ad, aySure: u.aySure, malzemeUpdatedAt: surum };
   STATE.selectedServiceId = u.serviceId || '';
   STATE.materials = STATE.materialsCache[u.donemId];
   STATE.branslar = Array.isArray(u.branslar) ? u.branslar : [];
@@ -151,6 +156,30 @@ function subscribe(token) {
         else showError('Bu link hiçbir listeye bağlı değil.');
         return;
       }
+
+      // Malzeme listesi değiştiyse (yönetici yeni Excel yükledi) tazele.
+      const yeniSurum = String(secili.malzemeUpdatedAt || '');
+      if (yeniSurum && yeniSurum !== String(STATE.donem.malzemeUpdatedAt || '')) {
+        api.listMaterials(secili.donemId, { updatedAt: yeniSurum }).then(materials => {
+          STATE.materialsCache[secili.donemId] = materials;
+          STATE.materialsSurum[secili.donemId] = yeniSurum;
+          STATE.materials = materials;
+          STATE.donem.malzemeUpdatedAt = yeniSurum;
+          STATE.donem.ad = secili.ad || STATE.donem.ad;
+          STATE.donem.aySure = Number(secili.aySure) || 0;
+          STATE.branslar = Array.isArray(secili.branslar) ? secili.branslar : STATE.branslar;
+          $('bransSelect').innerHTML = '<option value="">Tümü</option>' +
+            STATE.branslar.map(b => `<option value="${esc(b)}">${esc(b)}</option>`).join('');
+          $('donemAd').textContent = '📅 ' + (STATE.donem.ad || '-') +
+            (STATE.donem.aySure ? ` · ${STATE.donem.aySure} aylık ihale` : '');
+          applyPublicData(pub, secili.donemId);
+          listeSecenekleri();
+          renderList();
+          renderMy();
+        }).catch(() => { /* bir sonraki açılışta tekrar denenir */ });
+        return;
+      }
+
       STATE.branslar = Array.isArray(secili.branslar) ? secili.branslar : STATE.branslar;
       applyPublicData(pub, STATE.donem.id);
       listeSecenekleri();
@@ -235,26 +264,82 @@ async function loadService() {
 
 /* ---------------- Listeler ---------------- */
 
+/* Sayfalama: binlerce satırlık listelerde tarayıcı kilitlenmesin. */
+const LIST_PAGE_SIZES = [100, 200, 500, 1000, 0];
+
+function renderListPager(toplam, sayfa, sayfaSayisi) {
+  const el = $('listPager');
+  if (!el) return;
+  if (!toplam) { el.innerHTML = ''; return; }
+
+  const secenek = LIST_PAGE_SIZES
+    .map(n => `<option value="${n}"${n === STATE.listPageSize ? ' selected' : ''}>${n ? n + ' / sayfa' : 'Tümü'}</option>`)
+    .join('');
+
+  el.innerHTML = `
+    <button class="btn btn-sm btn-gray" data-lpage="1" ${sayfa <= 1 ? 'disabled' : ''}>«</button>
+    <button class="btn btn-sm btn-gray" data-lpage="${sayfa - 1}" ${sayfa <= 1 ? 'disabled' : ''}>‹</button>
+    <span class="pager-info">${toplam} satır · Sayfa ${sayfa} / ${sayfaSayisi}</span>
+    <button class="btn btn-sm btn-gray" data-lpage="${sayfa + 1}" ${sayfa >= sayfaSayisi ? 'disabled' : ''}>›</button>
+    <button class="btn btn-sm btn-gray" data-lpage="${sayfaSayisi}" ${sayfa >= sayfaSayisi ? 'disabled' : ''}>»</button>
+    <select id="listPageSize" title="Sayfa başına satır">${secenek}</select>`;
+
+  el.querySelectorAll('[data-lpage]').forEach(b => {
+    b.onclick = () => {
+      const p = Number(b.dataset.lpage) || 1;
+      if (p === STATE.listPage) return;
+      STATE.listPage = p;
+      renderList();
+      const wrap = $('listBody').closest('.table-wrap');
+      if (wrap) wrap.scrollTop = 0;
+    };
+  });
+
+  const sel = $('listPageSize');
+  if (sel) {
+    sel.onchange = () => {
+      STATE.listPageSize = Number(sel.value) || 0;
+      STATE.listPage = 1;
+      renderList();
+    };
+  }
+}
+
 function renderList() {
   const brans = $('bransSelect').value;
   const filter = $('matFilter').value;
   const body = $('listBody');
-  let html = '', i = 0;
   const q = aramaNormal(filter);   // sorgu bir kez sadeleştirilir
 
+  const eslesen = [];
   for (const m of STATE.materials) {
     if (brans && !(m.branslar || []).includes(brans)) continue;
-    const searchStr = `${m.tanim || ''} ${m.sutKodu || ''} ${m.tasinirKodu || ''} ${m.smtKodu || ''}`;
-    if (q && !aramaNormal(searchStr).includes(q)) continue;
+    const searchStr = m.arama !== undefined
+      ? m.arama
+      : aramaNormal(`${m.tanim || ''} ${m.sutKodu || ''} ${m.tasinirKodu || ''} ${m.smtKodu || ''}`);
+    if (q && !searchStr.includes(q)) continue;
+    eslesen.push(m);
+  }
 
-    i++;
+  const imza = `${brans}|${filter}|${STATE.listPageSize}`;
+  if (STATE.listSignature !== imza) { STATE.listSignature = imza; STATE.listPage = 1; }
+
+  const boyut = STATE.listPageSize > 0 ? STATE.listPageSize : Math.max(1, eslesen.length);
+  const sayfaSayisi = Math.max(1, Math.ceil(eslesen.length / boyut));
+  const sayfa = Math.min(Math.max(1, STATE.listPage || 1), sayfaSayisi);
+  STATE.listPage = sayfa;
+  const bas = (sayfa - 1) * boyut;
+  const dilim = eslesen.slice(bas, bas + boyut);
+
+  let html = '';
+  dilim.forEach((m, idx) => {
     const mevcut = STATE.requests[m.key] ? STATE.requests[m.key][STATE.selectedServiceId] : undefined;
     const sartBtn = m.smtKodu
       ? `<button class="btn btn-sm btn-orange" data-sart="${esc(m.smtKodu)}" title="Şartnameyi aç">📄</button>`
       : '<span class="hint">—</span>';
 
     html += `<tr>
-      <td>${i}</td>
+      <td>${bas + idx + 1}</td>
       <td class="kod-cell" title="${kodTitle(m.sutKodu)}">${kodHucre(m.sutKodu)}</td>
       <td class="kod-cell" title="${kodTitle(m.tasinirKodu)}">${kodHucre(m.tasinirKodu)}</td>
       <td title="${esc(m.tanim)}">${esc(m.tanim)}</td>
@@ -267,11 +352,12 @@ function renderList() {
         </button>
       </td>
     </tr>`;
-  }
+  });
 
   body.innerHTML = html || '<tr><td colspan="8" style="text-align:center;">Kayıt yok</td></tr>';
-  $('countBadge').textContent = i + ' malzeme';
-  if (i > 0) $('countBadge').textContent += ' · ' + Object.keys(STATE.requests).length + ' istek';
+  $('countBadge').textContent = eslesen.length + ' malzeme';
+  if (eslesen.length > 0) $('countBadge').textContent += ' · ' + Object.keys(STATE.requests).length + ' istek';
+  renderListPager(eslesen.length, sayfa, sayfaSayisi);
 
   body.querySelectorAll('[data-sart]').forEach(b => {
     b.onclick = () => sartnameIndir(b.dataset.sart);
@@ -679,7 +765,15 @@ $('listSelect').addEventListener('change', async () => {
 });
 
 $('bransSelect').addEventListener('change', renderList);
-$('matFilter').addEventListener('input', renderList);
+
+let _matTimer = null;
+$('matFilter').addEventListener('input', () => {
+  clearTimeout(_matTimer);
+  _matTimer = setTimeout(renderList, 220);
+});
+$('matFilter').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { clearTimeout(_matTimer); renderList(); }
+});
 
 $('changeSvcBtn').onclick = () => {
   if (unsubscribe) { unsubscribe(); unsubscribe = null; }

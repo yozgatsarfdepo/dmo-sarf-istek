@@ -187,6 +187,12 @@ body.app-mode #app{ height:100vh; display:flex; flex-direction:column; gap:10px;
 .cell-ts{ font-size:9px; color:var(--muted); margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .total-row td{ background:#fffbeb; font-weight:700; border-top:2px solid #f59e0b; border-bottom:none; }
 
+/* ---------- Sayfalama ---------- */
+.pager{ display:flex; align-items:center; gap:6px; flex-wrap:wrap; flex:none; padding:6px 10px; border-top:1px solid var(--line); background:#f8fafc; font-size:11.5px; color:var(--muted); }
+.pager .pager-info{ margin:0 4px; font-weight:600; color:var(--ink-2); }
+.pager select{ margin-left:auto; padding:2px 4px; font-size:11.5px; border-radius:5px; }
+.pager button{ padding:3px 9px; }
+
 /* Sola sabitlenen SutKodu sÃƒÂ¼tunu */
 #mainTable thead th:first-child,
 #mainTable tbody td:first-child,
@@ -325,3 +331,21 @@ body.sidebar-collapsed #sidebarToggle{ background:var(--brand); color:#fff; }
 /* ---------- Sartname liste hatasi ---------- */
 .sart-error{ background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:10px; font-size:11.5px; color:#7f1d1d; }
 .sart-error b{ font-size:12px; }
+
+/* ---------- Üst araçlar / günlük / rapor / İD ---------- */
+.topbar{ flex-wrap:wrap; }
+.topbar .tools{ display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-left:auto; }
+.tag-surum{ background:#f1f5f9; color:var(--muted); }
+.modal-table-wrap{ max-height:56vh; overflow:auto; border:1px solid var(--line); border-radius:8px; margin-top:8px; }
+.modal-table{ width:100%; border-collapse:collapse; font-size:11.5px; }
+.modal-table th, .modal-table td{ padding:5px 7px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; white-space:nowrap; }
+.modal-table th{ position:sticky; top:0; background:#f8fafc; z-index:1; font-size:10.5px; text-transform:uppercase; letter-spacing:.4px; color:var(--ink-2); }
+.modal-table td.detay{ white-space:normal; color:var(--muted); min-width:180px; }
+.rapor-grid{ display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin-top:10px; }
+.rapor-kart{ border:1px solid var(--line); border-radius:10px; padding:10px; background:#f8fafc; }
+.rapor-kart .sayi{ font-size:20px; font-weight:800; color:var(--brand-d); }
+.rapor-kart .etiket{ font-size:10.5px; color:var(--muted); }
+.rapor-section{ margin-top:14px; }
+.rapor-section h4{ margin:0 0 6px; font-size:12px; color:var(--ink-2); }
+.id-durum{ display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+@media (max-width:700px){ .rapor-grid{ grid-template-columns:repeat(2,minmax(0,1fr)); } }

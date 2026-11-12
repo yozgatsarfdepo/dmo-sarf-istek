@@ -20,12 +20,63 @@
 
 import {
   collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
-  query, orderBy, limit, writeBatch, onSnapshot
+  query, orderBy, limit, writeBatch, onSnapshot, deleteField
 } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js';
-import { db } from './fb.js';
-import { nowIso, randomToken, newId } from './util.js';
+import { db, auth } from './fb.js';
+import { nowIso, randomToken, newId, aramaNormal } from './util.js';
 
 const BATCH_LIMIT = 400;
+const LISTE_PARCA_BOYU = 1000;       // tek parça dokümanında saklanan malzeme sayısı
+const MALZ_CACHE_PREFIX = 'dmo.malz.v1.';
+
+const donemRef = id => doc(db, 'donemler', String(id).trim());
+const malzemelerCol = id => collection(db, 'donemler', String(id).trim(), 'malzemeler');
+const listeRef = id => doc(db, 'listeler', String(id).trim());
+const listeParcaRef = (id, i) => doc(db, 'listeler', String(id).trim(), 'parcalar', String(i));
+const servislerCol = id => collection(db, 'donemler', String(id).trim(), 'servisler');
+const publicRef = token => doc(db, 'publicData', String(token || '').trim().toLowerCase());
+const sartIndeksRef = () => doc(db, 'sartnameIndeksi', 'ozet');
+const stokHafizaRef = () => doc(db, 'stokHafiza', 'ozet');
+
+function malzemeNesnesi(m) {
+  const tanim = m.tanim || '';
+  const sutKodu = m.sutKodu || '';
+  const tasinirKodu = m.tasinirKodu || '';
+  const smtKodu = m.smtKodu || '';
+  return {
+    key: String(m.key === undefined || m.key === null ? '' : m.key),
+    sutKodu, tasinirKodu, tanim, smtKodu,
+    branslar: Array.isArray(m.branslar) ? m.branslar : [],
+    arama: aramaNormal(`${tanim} ${sutKodu} ${tasinirKodu} ${smtKodu}`)
+  };
+}
+
+function cacheOku(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) { return null; }
+}
+
+function cacheYaz(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch (e) {
+    // Kota dolduysa eski malzeme önbelleklerini temizleyip bir kez daha dene.
+    try {
+      Object.keys(localStorage)
+        .filter(k => k.indexOf(MALZ_CACHE_PREFIX) === 0)
+        .forEach(k => localStorage.removeItem(k));
+      localStorage.setItem(key, JSON.stringify(value));
+      return true;
+    } catch (e2) { return false; }
+  }
+}
+
+function cacheSil(key) {
+  try { localStorage.removeItem(key); } catch (e) { /* yoksay */ }
+}
 
 // Firestore hata kodlarını kullanıcıya anlaşılır biçimde döndürür
 export function firebaseHata(err) {
@@ -37,7 +88,7 @@ export function firebaseHata(err) {
   }
   if (code.includes('permission-denied') || /insufficient permissions/i.test(msg)) {
     return 'Yetki hatası (permission-denied). Projede yayınlanan Firestore kuralları ' +
-           '"sartnameler" koleksiyonuna izin vermiyor.\n' +
+           'bu koleksiyona izin vermiyor (sartnameler / listeler / sartnameIndeksi / gunluk / stokHafiza).\n' +
            'Çözüm: Firebase Console → Firestore → Kurallar → firestore.rules içeriğini yapıştır → Yayınla.\n' +
            '(veya terminalde: npm run deploy:rules)';
   }
@@ -52,11 +103,6 @@ export function firebaseHata(err) {
   }
   return (code ? code + ' — ' : '') + (msg || 'Bilinmeyen hata');
 }
-
-const donemRef = id => doc(db, 'donemler', String(id).trim());
-const malzemelerCol = id => collection(db, 'donemler', String(id).trim(), 'malzemeler');
-const servislerCol = id => collection(db, 'donemler', String(id).trim(), 'servisler');
-const publicRef = token => doc(db, 'publicData', String(token || '').trim().toLowerCase());
 
 async function runBatches(tasks) {
   for (let i = 0; i < tasks.length; i += BATCH_LIMIT) {
@@ -88,6 +134,51 @@ export async function getDonem(id) {
   return snap.exists() ? { id: snap.id, ...snap.data() } : null;
 }
 
+/* ---------------- Değişiklik günlüğü ---------------- */
+
+// Günlük yazımı ana işlemi asla durdurmaz (fire-and-forget).
+export function logEkle(tip, islem, hedef, detay) {
+  const kayit = {
+    zaman: nowIso(),
+    kullanici: String((auth && auth.currentUser && auth.currentUser.email) || 'yönetici'),
+    tip: String(tip || ''),
+    islem: String(islem || ''),
+    hedef: String(hedef || ''),
+    detay: String(detay || '')
+  };
+  try {
+    setDoc(doc(collection(db, 'gunluk')), kayit).catch(() => {});
+  } catch (e) { /* yoksay */ }
+  return kayit;
+}
+
+export async function listLog(adet = 300) {
+  const snap = await getDocs(query(
+    collection(db, 'gunluk'),
+    orderBy('zaman', 'desc'),
+    limit(Math.max(1, Math.min(1000, Number(adet) || 300)))
+  ));
+  return snap.docs.map(d => ({ id: d.id, ...(d.data() || {}) }));
+}
+
+/* ---------------- Stok / İD hafızası ---------------- */
+
+export async function getStokHafiza() {
+  const snap = await getDoc(stokHafizaRef());
+  return snap.exists() ? (snap.data() || {}) : null;
+}
+
+export async function saveStokHafiza(map) {
+  const temiz = {};
+  Object.keys(map || {}).forEach(k => {
+    const v = map[k];
+    if (!k || !v || !v.id) return;
+    temiz[k] = { id: String(v.id), kaynak: String(v.kaynak || 'stok') };
+  });
+  await setDoc(stokHafizaRef(), { map: temiz, updatedAt: nowIso() });
+  return { success: true, count: Object.keys(temiz).length };
+}
+
 // İhale süresi (ay): 1-24 arası tam sayı; geçersizse 0 (tanımsız).
 function aySureDeger(v) {
   const n = Math.round(Number(v));
@@ -111,6 +202,7 @@ export async function createDonem(ad, opts = {}) {
     serviceCount: 0,
     branslar: []
   });
+  logEkle('Dönem', 'Oluşturuldu', name, `Dönem kimliği: ${id}`);
   return { id, ad: name, aySure };
 }
 
@@ -127,6 +219,7 @@ export async function updateDonem(donemId, patch = {}) {
   if (Object.keys(data).length === 1) return { success: true };
   await updateDoc(donemRef(id), data);
   await syncPublicData(id);
+  logEkle('Dönem', 'Güncellendi', data.ad || id, JSON.stringify(patch));
   return { success: true, ...data };
 }
 
@@ -175,6 +268,19 @@ export async function deleteDonem(donemId) {
     } catch (e) { /* yoksay */ }
   }
 
+  // Yeni malzeme özeti/parçaları (kural yoksa yoksay).
+  const listeSil = [];
+  try {
+    const ozet = await getDoc(listeRef(id));
+    if (ozet.exists()) {
+      const adet = Math.max(0, Math.floor(Number(ozet.data().parcaSayisi) || 0));
+      listeSil.push(b => b.delete(listeRef(id)));
+      for (let i = 0; i < adet; i++) listeSil.push(b => b.delete(listeParcaRef(id, i)));
+    }
+  } catch (e) { /* yoksay */ }
+  cacheSil(MALZ_CACHE_PREFIX + id);
+  try { await runBatches(listeSil); } catch (e) { /* yoksay */ }
+
   await runBatches([
     ...hubWrites,
     ...svcSnap.docs.map(s => b => b.delete(s.ref)),
@@ -182,29 +288,110 @@ export async function deleteDonem(donemId) {
   ]);
 
   await deleteDoc(donemRef(id));
+  logEkle('Dönem', 'Silindi', id, `${matSnap.size} malzeme, ${svcSnap.size} servis`);
   return { success: true };
 }
 
 /* ---------------- Malzemeler ---------------- */
 
-export async function listMaterials(donemId) {
-  const snap = await getDocs(query(malzemelerCol(donemId), orderBy('order')));
-  return snap.docs.map(d => {
-    const data = d.data() || {};
-    return {
-      key: d.id,
-      sutKodu: data.sutKodu || '',
-      tasinirKodu: data.tasinirKodu || '',
-      tanim: data.tanim || '',
-      smtKodu: data.smtKodu || '',
-      branslar: Array.isArray(data.branslar) ? data.branslar : []
-    };
-  });
+// Malzeme listesini tek özet + parça dokümanlara yazar. Parçalar önce,
+// özet en son yazılır; böylece yarım liste "hazır" görünmez.
+async function listeOzetiYaz(id, kayitlar, branslar) {
+  const now = nowIso();
+  const parcalar = [];
+  for (let i = 0; i < kayitlar.length; i += LISTE_PARCA_BOYU) {
+    parcalar.push(kayitlar.slice(i, i + LISTE_PARCA_BOYU));
+  }
+
+  let eskiParca = 0;
+  try {
+    const eskiOzet = await getDoc(listeRef(id));
+    if (eskiOzet.exists()) eskiParca = Math.max(0, Math.floor(Number(eskiOzet.data().parcaSayisi) || 0));
+  } catch (e) { /* yoksay */ }
+
+  const isler = [];
+  parcalar.forEach((parca, i) => isler.push(b => b.set(listeParcaRef(id, i), { materials: parca })));
+  for (let i = parcalar.length; i < eskiParca; i++) isler.push(b => b.delete(listeParcaRef(id, i)));
+  isler.push(b => b.set(listeRef(id), {
+    updatedAt: now,
+    count: kayitlar.length,
+    parcaSayisi: parcalar.length,
+    parcaBoyu: LISTE_PARCA_BOYU,
+    branslar: Array.isArray(branslar) ? branslar : []
+  }));
+
+  await runBatches(isler);
+  return { updatedAt: now, parcaSayisi: parcalar.length };
+}
+
+export async function listMaterials(donemId, opts = {}) {
+  const id = String(donemId).trim();
+  const istenen = String((opts && opts.updatedAt) || '');
+  const cacheKey = MALZ_CACHE_PREFIX + id;
+  const cached = cacheOku(cacheKey);
+
+  if (cached && Array.isArray(cached.materials)) {
+    if (istenen && cached.updatedAt === istenen) return cached.materials;
+    // Sürüm bilgisi yoksa (eski publicData) en fazla 10 dakika önbellekten yararlan.
+    if (!istenen && cached.updatedAt && (Date.now() - Number(cached.cachedAt || 0)) < 10 * 60 * 1000) {
+      return cached.materials;
+    }
+  }
+
+  // Yeni biçim: malzeme listesi tek özet + birkaç parça dokümanda tutulur.
+  // Böylece 700 malzeme = 700 okuma yerine 1-2 okuma olur.
+  let ozetVar = false;
+  try {
+    const ozetSnap = await getDoc(listeRef(id));
+    if (ozetSnap.exists()) {
+      ozetVar = true;
+      const ozet = ozetSnap.data() || {};
+      const adet = Math.max(0, Math.floor(Number(ozet.parcaSayisi) || 0));
+      const snaps = adet
+        ? await Promise.all(Array.from({ length: adet }, (_, i) => getDoc(listeParcaRef(id, i))))
+        : [];
+      let ham = [];
+      snaps.forEach(s => {
+        if (s.exists()) ham = ham.concat(Array.isArray(s.data().materials) ? s.data().materials : []);
+      });
+      const beklenen = Number(ozet.count) || 0;
+      if (beklenen && ham.length < beklenen) throw new Error('Liste parçaları eksik');
+      const materials = ham.map(malzemeNesnesi);
+      // Çağıranın sürümüyle önbelleğe al: aynı sürümle sonraki açılış 0 okuma yapar.
+      cacheYaz(cacheKey, { updatedAt: String(istenen || ozet.updatedAt || ''), cachedAt: Date.now(), materials });
+      return materials;
+    }
+  } catch (e) {
+    // Özet var ama parçalar okunamadı/eksikse boş liste göstermek yerine hatayı bildir.
+    if (ozetVar) throw e;
+    // Yeni koleksiyon yok veya kural izin vermiyor: eski alt koleksiyona düş.
+  }
+
+  const snap = await getDocs(query(malzemelerCol(id), orderBy('order')));
+  const materials = snap.docs.map(d => malzemeNesnesi({ ...(d.data() || {}), key: d.id }));
+
+  // Eski dönem ilk kez açıldığında yeni özete taşı: sonraki açılışlar 1-2 okuma.
+  let surum = istenen;
+  if (opts.migrate) {
+    try {
+      const kayitlar = materials.map(m => ({
+        key: m.key, sutKodu: m.sutKodu, tasinirKodu: m.tasinirKodu,
+        tanim: m.tanim, smtKodu: m.smtKodu, branslar: m.branslar
+      }));
+      const ozet = await listeOzetiYaz(id, kayitlar, []);
+      surum = istenen || ozet.updatedAt;
+      // Portallar sürümü görsün diye publicData'ya da yaz (yetki yoksa yoksay).
+      try { await syncPublicData(id); } catch (e) { /* yoksay */ }
+    } catch (e) { /* kural yoksa yoksay */ }
+  }
+
+  cacheYaz(cacheKey, { updatedAt: surum || 'alt', cachedAt: Date.now(), materials });
+  return materials;
 }
 
 export async function saveMaterials(donemId, materials, branslar, fileMeta) {
   const id = String(donemId).trim();
-  const oldSnap = await getDocs(malzemelerCol(id));
+  const now = nowIso();
 
   // Firestore belge kimliği "/" içeremez; uygun olmayan satırlar atlanır.
   const valid = [];
@@ -215,30 +402,61 @@ export async function saveMaterials(donemId, materials, branslar, fileMeta) {
     valid.push({ ...m, key });
   });
 
-  const deletes = oldSnap.docs.map(d => b => b.delete(d.ref));
-  const writes = valid.map((m, i) => b => {
-    b.set(doc(db, 'donemler', id, 'malzemeler', m.key), {
-      key: m.key,
-      sutKodu: m.sutKodu || '',
-      tasinirKodu: m.tasinirKodu || '',
-      tanim: m.tanim || '',
-      smtKodu: m.smtKodu || '',
-      branslar: Array.isArray(m.branslar) ? m.branslar : [],
-      order: i
-    });
-  });
+  const kayitlar = valid.map(m => ({
+    key: m.key,
+    sutKodu: m.sutKodu || '',
+    tasinirKodu: m.tasinirKodu || '',
+    tanim: m.tanim || '',
+    smtKodu: m.smtKodu || '',
+    branslar: Array.isArray(m.branslar) ? m.branslar : []
+  }));
 
-  await runBatches([...deletes, ...writes]);
+  let ozet = null;
+  try {
+    ozet = await listeOzetiYaz(id, kayitlar, branslar);
+  } catch (e) {
+    // Yeni koleksiyon yazılamıyorsa (kural yoksa) eski yöntemle devam et.
+  }
+
+  if (!ozet) {
+    const oldSnap = await getDocs(malzemelerCol(id));
+    const eski = new Map(oldSnap.docs.map(d => [d.id, d]));
+    const writes = [];
+    valid.forEach((m, i) => {
+      const data = { ...kayitlar[i], order: i };
+      const old = eski.get(m.key);
+      if (old) {
+        const o = old.data() || {};
+        const ayni = o.key === data.key
+          && o.sutKodu === data.sutKodu
+          && o.tasinirKodu === data.tasinirKodu
+          && o.tanim === data.tanim
+          && o.smtKodu === data.smtKodu
+          && Number(o.order) === i
+          && JSON.stringify(Array.isArray(o.branslar) ? o.branslar : []) === JSON.stringify(data.branslar);
+        eski.delete(m.key);
+        if (ayni) return;
+      }
+      writes.push(b => b.set(doc(db, 'donemler', id, 'malzemeler', m.key), data));
+    });
+    const deletes = Array.from(eski.values()).map(d => b => b.delete(d.ref));
+    await runBatches([...deletes, ...writes]);
+  }
+
+  const surum = ozet ? ozet.updatedAt : now;
+  cacheYaz(MALZ_CACHE_PREFIX + id, { updatedAt: surum, cachedAt: Date.now(), materials: kayitlar.map(malzemeNesnesi) });
 
   await updateDoc(donemRef(id), {
     materialCount: valid.length,
     branslar: branslar || [],
     file: fileMeta && fileMeta.name ? fileMeta.name : '',
-    updatedAt: nowIso()
+    updatedAt: surum,
+    malzemeUpdatedAt: surum
   });
 
   await syncPublicData(id);
-  return { success: true, count: valid.length, skipped };
+  logEkle('Excel', 'Yüklendi', (fileMeta && fileMeta.name) || '', `${valid.length} malzeme, ${skipped} atlandı`);
+  return { success: true, count: valid.length, skipped, updatedAt: surum };
 }
 
 // Portal dokümanlarını (dönem adı + branş listesi) güncel tutar.
@@ -247,6 +465,7 @@ export async function syncPublicData(donemId) {
   const [donem, svcSnap] = await Promise.all([getDonem(id), getDocs(servislerCol(id))]);
   if (!donem) return;
 
+  const surum = String(donem.malzemeUpdatedAt || donem.updatedAt || '');
   await runBatches(svcSnap.docs.map(s => b => {
     const token = s.data().token;
     if (!token) return;
@@ -254,12 +473,14 @@ export async function syncPublicData(donemId) {
       donemAd: donem.ad || '',
       aySure: Number(donem.aySure) || 0,
       branslar: donem.branslar || [],
+      malzemeUpdatedAt: surum,
       uyeler: {
         [id]: {
           serviceId: s.id,
           ad: donem.ad || '',
           aySure: Number(donem.aySure) || 0,
-          branslar: donem.branslar || []
+          branslar: donem.branslar || [],
+          malzemeUpdatedAt: surum
         }
       }
     }, { merge: true });
@@ -297,7 +518,8 @@ export function hubUyeler(pub) {
         serviceId: String(u.serviceId || ''),
         ad: String(u.ad || ''),
         aySure: Number(u.aySure) || 0,
-        branslar: Array.isArray(u.branslar) ? u.branslar : []
+        branslar: Array.isArray(u.branslar) ? u.branslar : [],
+        malzemeUpdatedAt: String(u.malzemeUpdatedAt || pub.malzemeUpdatedAt || '')
       };
     });
     if (list.length) return list.sort((a, b) => a.ad.localeCompare(b.ad, 'tr'));
@@ -308,7 +530,8 @@ export function hubUyeler(pub) {
     serviceId: String(pub.serviceId || ''),
     ad: String(pub.donemAd || ''),
     aySure: Number(pub.aySure) || 0,
-    branslar: Array.isArray(pub.branslar) ? pub.branslar : []
+    branslar: Array.isArray(pub.branslar) ? pub.branslar : [],
+    malzemeUpdatedAt: String(pub.malzemeUpdatedAt || '')
   }];
 }
 
@@ -383,12 +606,14 @@ export async function addService(donemId, name, donemIds) {
       serviceId,
       ad: donem.ad || '',
       aySure: Number(donem.aySure) || 0,
-      branslar: Array.isArray(donem.branslar) ? donem.branslar : []
+      branslar: Array.isArray(donem.branslar) ? donem.branslar : [],
+      malzemeUpdatedAt: String(donem.malzemeUpdatedAt || donem.updatedAt || '')
     };
   }
 
   const ilk = Object.keys(uyeler)[0] || ana;
   const ilkDonem = donemler[liste.indexOf(ilk)] || null;
+  const ilkSurum = String((ilkDonem && (ilkDonem.malzemeUpdatedAt || ilkDonem.updatedAt)) || '');
 
   await setDoc(publicRef(token), {
     donemId: ilk,
@@ -397,6 +622,7 @@ export async function addService(donemId, name, donemIds) {
     serviceId: uyeler[ilk] ? uyeler[ilk].serviceId : '',
     name: serviceName,
     branslar: (ilkDonem && ilkDonem.branslar) || [],
+    malzemeUpdatedAt: ilkSurum,
     uyeler,
     istekler: { [ilk]: {} },
     createdAt: now
@@ -406,6 +632,7 @@ export async function addService(donemId, name, donemIds) {
     await updateDoc(donemRef(id), { serviceCount: await countServices(id) });
   }
 
+  logEkle('Servis', 'Eklendi', serviceName, `${Object.keys(uyeler).length} liste · ${token}`);
   return { id: uyeler[ilk] ? uyeler[ilk].serviceId : '', name: serviceName, token, uyeler, listeler: Object.keys(uyeler) };
 }
 
@@ -438,6 +665,7 @@ export async function renameService(donemId, serviceId, newName) {
     }
     await updateDoc(publicRef(token), { name });
   }
+  logEkle('Servis', 'Yeniden adlandırıldı', name, `Eski ad: ${snap.data().name || ''}`);
   return { success: true, name };
 }
 
@@ -462,7 +690,10 @@ export async function setServiceDonemler(token, donemIds) {
   const name = String(pub.name || '').trim();
   const uyeler = {};
   mevcut.forEach(u => {
-    uyeler[u.donemId] = { serviceId: u.serviceId, ad: u.ad, aySure: u.aySure, branslar: u.branslar };
+    uyeler[u.donemId] = {
+      serviceId: u.serviceId, ad: u.ad, aySure: u.aySure, branslar: u.branslar,
+      malzemeUpdatedAt: String(u.malzemeUpdatedAt || pub.malzemeUpdatedAt || '')
+    };
   });
 
   // Yeni eklenen listeler
@@ -478,7 +709,8 @@ export async function setServiceDonemler(token, donemIds) {
       serviceId,
       ad: donem.ad || '',
       aySure: Number(donem.aySure) || 0,
-      branslar: Array.isArray(donem.branslar) ? donem.branslar : []
+      branslar: Array.isArray(donem.branslar) ? donem.branslar : [],
+      malzemeUpdatedAt: String(donem.malzemeUpdatedAt || donem.updatedAt || '')
     };
   }
 
@@ -506,6 +738,7 @@ export async function setServiceDonemler(token, donemIds) {
   }
 
   await updateDoc(pref, { uyeler, istekler });
+  logEkle('Servis', 'Listeler güncellendi', name || t, Object.keys(uyeler).join(', '));
   return { success: true, uyeler };
 }
 
@@ -543,6 +776,7 @@ export async function deleteService(donemId, serviceId) {
     }
   }
   await updateDoc(donemRef(id), { serviceCount: await countServices(id) });
+  logEkle('Servis', 'Silindi', (snap.exists() && snap.data().name) || serviceId, `Liste: ${id}`);
   return { success: true };
 }
 
@@ -645,6 +879,25 @@ function normCode(code) {
 
 const sartMetaRef = code => doc(db, 'sartnameler', normCode(code));
 const sartChunksCol = code => collection(db, 'sartnameler', normCode(code), 'parcalar');
+
+// Şartname listesi tek indeks dokümanında tutulur: 548 dosya = 548 okuma yerine 1 okuma.
+// Alan adında nokta vb. sorun çıkarmasın diye kod kodlanır; değerin içinde smtKodu zaten var.
+const sartIndeksAnahtar = code => 'k_' + encodeURIComponent(normCode(code)).replace(/\./g, '%2E');
+
+async function sartIndeksEkle(code, meta) {
+  try {
+    await setDoc(sartIndeksRef(), {
+      [sartIndeksAnahtar(code)]: meta,
+      updatedAt: nowIso()
+    }, { merge: true });
+  } catch (e) { /* kural yoksa yoksay */ }
+}
+
+async function sartIndeksSil(code) {
+  try {
+    await updateDoc(sartIndeksRef(), { [sartIndeksAnahtar(code)]: deleteField() });
+  } catch (e) { /* yoksay */ }
+}
 
 function bytesToBase64(buf) {
   const bytes = new Uint8Array(buf);
@@ -758,6 +1011,7 @@ export async function uploadSartname(smtKodu, file, onProgress, opts) {
     if (typeof onProgress === 'function') onProgress(end, total);
   }
 
+  await sartIndeksEkle(code, meta);
   return meta;
 }
 
@@ -789,10 +1043,34 @@ export async function readSartname(smtKodu) {
 }
 
 export async function listSartnameler() {
+  const sirala = list => list.sort((a, b) =>
+    String(a.smtKodu).localeCompare(String(b.smtKodu), 'tr', { numeric: true }));
+
+  try {
+    const idx = await getDoc(sartIndeksRef());
+    if (idx.exists()) {
+      const data = idx.data() || {};
+      if (data.tamam === true) {
+        const list = Object.keys(data)
+          .filter(k => k.indexOf('k_') === 0)
+          .map(k => data[k])
+          .filter(v => v && v.smtKodu);
+        return sirala(list);
+      }
+    }
+  } catch (e) { /* kural yoksa tam taramaya düş */ }
+
   const snap = await getDocs(collection(db, 'sartnameler'));
-  return snap.docs
-    .map(d => ({ smtKodu: d.id, ...d.data() }))
-    .sort((a, b) => String(a.smtKodu).localeCompare(String(b.smtKodu), 'tr', { numeric: true }));
+  const list = sirala(snap.docs.map(d => ({ smtKodu: d.id, ...(d.data() || {}) })));
+
+  // Bir sonraki açılışta tek okuma yetsin diye indeksi kur (yetki yoksa yoksay).
+  try {
+    const map = { tamam: true, updatedAt: nowIso() };
+    list.forEach(s => { map[sartIndeksAnahtar(s.smtKodu)] = s; });
+    await setDoc(sartIndeksRef(), map);
+  } catch (e) { /* yoksay */ }
+
+  return list;
 }
 
 // Firestore'da base64 ~%33 fazla yer kaplar; gerçek doluluk tahmini
@@ -815,5 +1093,6 @@ export async function deleteSartname(smtKodu) {
     ...chunks.docs.map(d => b => b.delete(d.ref)),
     b => b.delete(sartMetaRef(code))
   ]);
+  await sartIndeksSil(code);
   return { success: true };
 }

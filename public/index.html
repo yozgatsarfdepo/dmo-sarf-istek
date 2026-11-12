@@ -4,7 +4,6 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Admin — A Grubu Sarf İstek</title>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <link rel="stylesheet" href="/css/admin.css">
 </head>
 <body>
@@ -48,6 +47,12 @@
     <div class="brand">
       <button class="btn btn-sm btn-gray" id="sidebarToggle" title="Sol menüyü gizle">«</button>
       🛠️ A Grubu Sarf İstek <span class="tag">Admin</span>
+      <span class="tag tag-surum" id="surumEtiket" title="Yüklü sürüm — güncel değilse Ctrl+F5">v2.2</span>
+    </div>
+    <div class="tools">
+      <button class="btn btn-sm btn-gray" id="logBtn" title="Değişiklik günlüğü">📜 Günlük</button>
+      <button class="btn btn-sm btn-gray" id="raporBtn" title="Servis / branş raporu">📊 Rapor</button>
+      <button class="btn btn-sm btn-gray" id="idBtn" title="Stok listesinden İD eşleştirme">🔗 İD</button>
     </div>
     <div class="user">
       <span id="userEmail"></span>
@@ -182,6 +187,7 @@
             <tfoot id="mainTfoot"></tfoot>
           </table>
         </div>
+        <div id="mainPager" class="pager"></div>
       </section>
 
     </main>

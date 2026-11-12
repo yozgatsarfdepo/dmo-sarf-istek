@@ -11,9 +11,46 @@ import * as api from './data.js';
 import { $, toast, esc, fmt, fmtTs, sartKodunuBul, dosyaYolu, downloadObjectUrl, kodHucre, kodTitle, aramaNormal } from './util.js';
 import { sayfaliYazdir } from './print.js';
 
-const XLSX = window.XLSX;
-
 const PORTAL_BASE_URL = String((cfgMod && cfgMod.PORTAL_BASE_URL) || '');
+
+// Excel kütüphanesi yalnızca gerektiğinde yüklenir; ilk açılış 861 KB beklemez.
+const XLSX_KAYNAKLAR = [
+  '/vendor/xlsx-0.18.5.full.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'
+];
+let XLSX = window.XLSX;
+let xlsxPromise = null;
+
+function scriptYukle(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.async = true;
+    s.onload = resolve;
+    s.onerror = () => reject(new Error(src));
+    document.head.appendChild(s);
+  });
+}
+
+function ensureXlsx() {
+  if (XLSX) return Promise.resolve(true);
+  if (!xlsxPromise) {
+    xlsxPromise = (async () => {
+      for (const src of XLSX_KAYNAKLAR) {
+        try {
+          await scriptYukle(src);
+          if (window.XLSX) { XLSX = window.XLSX; return true; }
+        } catch (e) { /* sıradaki kaynağı dene */ }
+      }
+      xlsxPromise = null;
+      return false;
+    })();
+  }
+  return xlsxPromise;
+}
+
+const TR_COLLATOR = new Intl.Collator('tr', { numeric: true, sensitivity: 'base' });
+const PAGE_SIZES = [100, 200, 500, 1000, 0];
 
 const STATE = {
   user: null,
@@ -23,6 +60,9 @@ const STATE = {
   sortKey: '',
   sortDir: 1,
   colFilters: {},
+  pageSize: 200,
+  page: 1,
+  pageSignature: '',
   lastRender: { rows: [], svcCols: [], grand: 0 }
 };
 
@@ -61,6 +101,27 @@ function loginErrorText(err) {
 
 /* ---------------- Kimlik doğrulama ---------------- */
 
+// Girişten hemen sonra Firestore, oturum jetonunu birkaç yüz ms gecikmeyle
+// alabilir; bu sırada yapılan okuma "permission-denied" döner. Yetkili bir
+// hesabı yanlışlıkla "yetkisiz" saymamak için doğrulama kısa aralıklarla
+// birkaç kez denenir.
+async function adminDogrula(deneme = 4) {
+  let sonHata = null;
+  for (let i = 0; i < deneme; i++) {
+    try {
+      await api.pingAdmin();
+      return { ok: true };
+    } catch (e) {
+      sonHata = e;
+      const code = String((e && e.code) || '');
+      const gecici = /permission-denied|unauthenticated|unavailable|deadline-exceeded/i.test(code);
+      if (!gecici) break;
+      if (i < deneme - 1) await new Promise(r => setTimeout(r, 350 * (i + 1)));
+    }
+  }
+  return { ok: false, hata: sonHata };
+}
+
 if (!configured) {
   showOnly('setupPanel');
 } else {
@@ -70,15 +131,17 @@ if (!configured) {
       showLogin('');
       return;
     }
-    try {
-      await api.pingAdmin();
+    const sonuc = await adminDogrula();
+    // Doğrulama sürerken çıkış yapılmış/başka hesaba geçilmiş olabilir.
+    if (!auth.currentUser || auth.currentUser.uid !== user.uid) return;
+    if (sonuc.ok) {
       STATE.user = user;
       showApp();
-    } catch (e) {
-      STATE.user = null;
-      try { await signOut(auth); } catch (_) { /* yoksay */ }
-      showLogin('Bu hesap yönetici yetkisine sahip değil. firestore.rules dosyasındaki e-posta listesine ekleyin.');
+      return;
     }
+    STATE.user = null;
+    try { await signOut(auth); } catch (_) { /* yoksay */ }
+    showLogin('Bu hesap yönetici yetkisine sahip değil. firestore.rules dosyasındaki e-posta listesine ekleyin.');
   });
 
   $('loginForm').addEventListener('submit', async e => {
@@ -295,18 +358,31 @@ async function openDonem(id) {
   STATE.sortKey = '';
   STATE.sortDir = 1;
   STATE.colFilters = {};
+  STATE.page = 1;
+  STATE.pageSignature = '';
 
   try {
-    const [donem, materials, services] = await Promise.all([
+    const [donem, services] = await Promise.all([
       api.getDonem(id),
-      api.listMaterials(id),
       api.listServices(id)
     ]);
     if (!donem) { toast('Dönem bulunamadı'); return; }
 
-    const { requests, requestInfo } = await api.listDonemRequests(id, services);
+    // Malzeme listesi sürüm damgasıyla okunur: değişmediyse tarayıcı
+    // önbelleğinden gelir, Firestore'da yüzlerce okuma yapılmaz.
+    const [materials, { requests, requestInfo }] = await Promise.all([
+      api.listMaterials(id, { updatedAt: donem.malzemeUpdatedAt || donem.updatedAt, migrate: true }),
+      api.listDonemRequests(id, services)
+    ]);
 
     STATE.donem = { id, ...donem, materials, services, requests, requestInfo };
+
+    // Sürüm damgası olmayan eski dönemlerde portalların sürümü görmesi için bir kez yay.
+    if (!donem.malzemeUpdatedAt && materials.length) {
+      api.syncPublicData(id).then(() => {
+        STATE.donem.malzemeUpdatedAt = donem.updatedAt || '';
+      }).catch(() => {});
+    }
 
     $('emptyState').classList.add('hidden');
     $('donemPanel').classList.remove('hidden');
@@ -689,6 +765,76 @@ window.addEventListener('resize', () => {
   }, 150);
 });
 
+// Tablo hücrelerinde binlerce kez çağrıldığı için toLocaleString yerine
+// doğrudan ISO metninden biçimlendirir (ölçülen fark: ~800 ms).
+function tsKisa(v) {
+  const s = String(v || '');
+  if (s.length >= 16 && s[4] === '-' && s[10] === 'T') {
+    return `${s.slice(8, 10)}.${s.slice(5, 7)}.${s.slice(0, 4)} ${s.slice(11, 16)}`;
+  }
+  return s;
+}
+
+function toplamSatiriHTML(svcCols, totals, grand) {
+  const cells = svcCols
+    .map(s => `<td style="text-align:center;">${totals[s.id] ? fmt(totals[s.id]) : ''}</td>`)
+    .join('');
+  return `<tr class="total-row"><td colspan="5" style="text-align:right;">TOPLAM →</td>${cells}<td>${grand ? fmt(grand) : ''}</td></tr>`;
+}
+
+function renderPager(toplam, sayfa, sayfaSayisi) {
+  const el = $('mainPager');
+  if (!el) return;
+  if (!toplam) { el.innerHTML = ''; return; }
+
+  const secenek = PAGE_SIZES
+    .map(n => `<option value="${n}"${n === STATE.pageSize ? ' selected' : ''}>${n ? n + ' / sayfa' : 'Tümü'}</option>`)
+    .join('');
+
+  el.innerHTML = `
+    <button class="btn btn-sm btn-gray" data-page="1" ${sayfa <= 1 ? 'disabled' : ''} title="İlk sayfa">«</button>
+    <button class="btn btn-sm btn-gray" data-page="${sayfa - 1}" ${sayfa <= 1 ? 'disabled' : ''} title="Önceki sayfa">‹</button>
+    <span class="pager-info">${toplam} satır · Sayfa ${sayfa} / ${sayfaSayisi}</span>
+    <button class="btn btn-sm btn-gray" data-page="${sayfa + 1}" ${sayfa >= sayfaSayisi ? 'disabled' : ''} title="Sonraki sayfa">›</button>
+    <button class="btn btn-sm btn-gray" data-page="${sayfaSayisi}" ${sayfa >= sayfaSayisi ? 'disabled' : ''} title="Son sayfa">»</button>
+    <select id="pageSize" title="Sayfa başına satır">${secenek}</select>`;
+
+  el.querySelectorAll('[data-page]').forEach(b => {
+    b.onclick = () => {
+      const p = Number(b.dataset.page) || 1;
+      if (p === STATE.page) return;
+      STATE.page = p;
+      renderMatrix();
+      const wrap = $('tableWrap');
+      if (wrap) wrap.scrollTop = 0;
+    };
+  });
+
+  const sel = $('pageSize');
+  if (sel) {
+    sel.onchange = () => {
+      STATE.pageSize = Number(sel.value) || 0;
+      STATE.page = 1;
+      renderMatrix();
+    };
+  }
+}
+
+function toplamlariYenile() {
+  if (!STATE.donem) return;
+  const rows = (STATE.lastRender && STATE.lastRender.rows) || [];
+  const svcCols = (STATE.lastRender && STATE.lastRender.svcCols) || STATE.donem.services;
+  let grand = 0;
+  const totals = {};
+  for (const row of rows) {
+    grand += row.total || 0;
+    for (const s of svcCols) totals[s.id] = (totals[s.id] || 0) + (row.vals[s.id] || 0);
+  }
+  $('mainTfoot').innerHTML = toplamSatiriHTML(svcCols, totals, grand);
+  STATE.lastRender.grand = grand;
+  $('grandBadge').textContent = 'Toplam: ' + fmt(grand);
+}
+
 function renderMatrix() {
   if (!STATE.donem) return;
   const thead = $('mainThead'), tbody = $('mainTbody'), tfoot = $('mainTfoot');
@@ -721,8 +867,11 @@ function renderMatrix() {
   const rows = [];
   const q = aramaNormal(filter);   // sorgu bir kez sadeleştirilir
   for (const m of STATE.donem.materials) {
-    const searchStr = `${m.tanim || ''} ${m.sutKodu || ''} ${m.tasinirKodu || ''} ${m.smtKodu || ''}`;
-    if (q && !aramaNormal(searchStr).includes(q)) continue;
+    // Arama metni malzeme yüklenirken bir kez hazırlanır (bkz. data.js listMaterials).
+    const searchStr = m.arama !== undefined
+      ? m.arama
+      : aramaNormal(`${m.tanim || ''} ${m.sutKodu || ''} ${m.tasinirKodu || ''} ${m.smtKodu || ''}`);
+    if (q && !searchStr.includes(q)) continue;
 
     const vals = {};
     let total = 0;
@@ -743,83 +892,119 @@ function renderMatrix() {
     visible.sort((a, b) => {
       if (isNumericKey(key)) {
         const av = colValue(a, key), bv = colValue(b, key);
-        return (av - bv) * dir || String(a.m.tanim || '').localeCompare(String(b.m.tanim || ''), 'tr');
+        return (av - bv) * dir || TR_COLLATOR.compare(String(a.m.tanim || ''), String(b.m.tanim || ''));
       }
       const av = String(colValue(a, key) || ''), bv = String(colValue(b, key) || '');
-      return av.localeCompare(bv, 'tr', { numeric: true, sensitivity: 'base' }) * dir;
+      return TR_COLLATOR.compare(av, bv) * dir;
     });
   }
 
-  // 3) Gövde
-  let html = '', grand = 0;
-  for (const row of visible) {
+  // 3) Sayfa dilimi (filtre/sıralama değişince ilk sayfaya dön)
+  const imza = [filter, JSON.stringify(STATE.colFilters), STATE.sortKey, STATE.sortDir, STATE.pageSize].join('|');
+  if (STATE.pageSignature !== imza) { STATE.pageSignature = imza; STATE.page = 1; }
+
+  const boyut = STATE.pageSize > 0 ? STATE.pageSize : Math.max(1, visible.length);
+  const sayfaSayisi = Math.max(1, Math.ceil(visible.length / boyut));
+  const sayfa = Math.min(Math.max(1, STATE.page || 1), sayfaSayisi);
+  STATE.page = sayfa;
+  const bas = (sayfa - 1) * boyut;
+  const sayfaSatirlari = visible.slice(bas, bas + boyut);
+
+  // 4) Gövde (yalnızca aktif sayfa)
+  let html = '';
+  for (const row of sayfaSatirlari) {
     const m = row.m;
-    grand += row.total;
     let cells = '';
     for (const s of svcCols) {
       const v = row.vals[s.id];
       const rec = row.info[s.id];
-      const ts = rec && rec.tarih ? fmtTs(rec.tarih) : '';
+      const ts = rec && rec.tarih ? tsKisa(rec.tarih) : '';
+      const tsEsc = ts ? esc(ts) : '';
       cells += `<td style="text-align:center;">
-        <input type="number" min="0" class="amount-input" data-key="${esc(m.key)}" data-sid="${esc(s.id)}" value="${v || ''}" title="${ts ? 'Son kayıt: ' + esc(ts) : ''}">
-        ${ts ? `<div class="cell-ts" title="${esc(ts)}">🕒 ${esc(ts)}</div>` : ''}
+        <input type="number" min="0" class="amount-input" data-key="${esc(m.key)}" data-sid="${esc(s.id)}" value="${v || ''}" title="${tsEsc ? 'Son kayıt: ' + tsEsc : ''}">
+        ${tsEsc ? `<div class="cell-ts" title="${tsEsc}">🕒 ${tsEsc}</div>` : ''}
       </td>`;
     }
     const sartBtn = m.smtKodu
       ? `<button class="btn btn-sm btn-orange" data-sart="${esc(m.smtKodu)}">📄</button>`
       : '—';
-    html += `<tr>
+    html += `<tr data-row="${esc(m.key)}">
       <td class="kod-cell" title="${kodTitle(m.sutKodu)}">${kodHucre(m.sutKodu)}</td>
       <td class="kod-cell" title="${kodTitle(m.tasinirKodu)}">${kodHucre(m.tasinirKodu)}</td>
       <td title="${esc(m.tanim)}">${esc(m.tanim)}</td>
       <td title="${esc(m.smtKodu)}">${esc(m.smtKodu)}</td>
       <td style="text-align:center;">${sartBtn}</td>
       ${cells}
-      <td style="font-weight:700;">${row.total ? fmt(row.total) : ''}</td>
+      <td class="row-total" style="font-weight:700;">${row.total ? fmt(row.total) : ''}</td>
     </tr>`;
   }
   tbody.innerHTML = html || `<tr><td colspan="${5 + svcCols.length + 1}" style="text-align:center;">Kayıt yok</td></tr>`;
 
-  // 4) Toplam satırı (görünen satırlar üzerinden)
-  let totalCells = '';
-  for (const s of svcCols) {
-    let t = 0;
-    for (const row of visible) t += row.vals[s.id] || 0;
-    totalCells += `<td style="text-align:center;">${t ? fmt(t) : ''}</td>`;
+  // 5) Toplam satırı (filtreye uyan tüm satırlar üzerinden)
+  let grand = 0;
+  const servisToplam = {};
+  for (const row of visible) {
+    grand += row.total;
+    for (const s of svcCols) servisToplam[s.id] = (servisToplam[s.id] || 0) + (row.vals[s.id] || 0);
   }
-  tfoot.innerHTML = `<tr class="total-row"><td colspan="5" style="text-align:right;">TOPLAM →</td>${totalCells}<td>${grand ? fmt(grand) : ''}</td></tr>`;
+  tfoot.innerHTML = toplamSatiriHTML(svcCols, servisToplam, grand);
   $('grandBadge').textContent = 'Toplam: ' + fmt(grand);
   $('rowBadge').textContent = visible.length + (beforeColFilter !== visible.length ? ' / ' + beforeColFilter : '') + ' satır';
+  renderPager(visible.length, sayfa, sayfaSayisi);
 
   STATE.lastRender = { rows: visible, svcCols, grand };
 
-  // 5) Olaylar
+  // 6) Olaylar
   tbody.querySelectorAll('.amount-input').forEach(inp => {
     inp.addEventListener('change', async e => {
-      const key = e.target.dataset.key;
-      const sid = e.target.dataset.sid;
-      const val = e.target.value.trim();
+      const hedef = e.target;
+      const key = hedef.dataset.key;
+      const sid = hedef.dataset.sid;
+      const val = hedef.value.trim();
       const miktar = val ? Number(val) : 0;
       const svc = STATE.donem.services.find(s => s.id === sid);
       if (!svc) return;
+      if (!Number.isFinite(miktar) || miktar < 0) { toast('Geçerli bir miktar girin'); return; }
 
-      e.target.disabled = true;
+      const eski = STATE.donem.requests[key] ? (STATE.donem.requests[key][sid] || 0) : 0;
+      hedef.disabled = true;
       try {
+        let tarih = '';
         if (miktar > 0) {
           const res = await api.saveRequestByToken(svc.token, STATE.activeDonemId, key, miktar);
+          tarih = (res && res.tarih) || new Date().toISOString();
           STATE.donem.requests[key] = STATE.donem.requests[key] || {};
           STATE.donem.requests[key][sid] = miktar;
           STATE.donem.requestInfo[key] = STATE.donem.requestInfo[key] || {};
-          STATE.donem.requestInfo[key][sid] = { miktar, tarih: res.tarih };
+          STATE.donem.requestInfo[key][sid] = { miktar, tarih };
         } else {
           await api.deleteRequestByToken(svc.token, STATE.activeDonemId, key);
           if (STATE.donem.requests[key]) delete STATE.donem.requests[key][sid];
           if (STATE.donem.requestInfo[key]) delete STATE.donem.requestInfo[key][sid];
         }
-        renderMatrix();
+
+        // Tam tabloyu yeniden çizmek yerine yalnızca bu hücre/satır ve toplamlar güncellenir.
+        const row = (STATE.lastRender.rows || []).find(r => r.m.key === key);
+        if (row) {
+          row.vals[sid] = miktar;
+          row.total = svcCols.reduce((a, s) => a + (row.vals[s.id] || 0), 0);
+          if (miktar > 0) row.info[sid] = { miktar, tarih };
+          else delete row.info[sid];
+
+          const tr = hedef.closest('tr');
+          const totalTd = tr ? tr.querySelector('.row-total') : null;
+          if (totalTd) totalTd.textContent = row.total ? fmt(row.total) : '';
+        }
+        hedef.title = miktar > 0 && tarih ? 'Son kayıt: ' + tsKisa(tarih) : '';
+        hedef.value = miktar > 0 ? String(miktar) : '';
+        toplamlariYenile();
+        api.logEkle('Miktar', miktar > 0 ? 'Güncellendi' : 'Silindi', svc.name,
+          `${row ? row.m.tanim : key} · ${eski} → ${miktar}`);
       } catch (err) {
+        hedef.value = eski ? String(eski) : '';
         alert('Kaydedilemedi: ' + err.message);
-        e.target.disabled = false;
+      } finally {
+        hedef.disabled = false;
       }
     });
   });
@@ -847,7 +1032,14 @@ function renderMatrix() {
   });
 }
 
-$('mainFilter').addEventListener('input', renderMatrix);
+let _filterTimer = null;
+$('mainFilter').addEventListener('input', () => {
+  clearTimeout(_filterTimer);
+  _filterTimer = setTimeout(renderMatrix, 220);
+});
+$('mainFilter').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { clearTimeout(_filterTimer); renderMatrix(); }
+});
 
 $('clearColFiltersBtn').onclick = () => {
   STATE.colFilters = {};
@@ -856,11 +1048,15 @@ $('clearColFiltersBtn').onclick = () => {
   toast('Sütun filtreleri temizlendi');
 };
 
-$('exportXlsxBtn').onclick = () => exportMatrixXlsx();
+$('exportXlsxBtn').onclick = () => {
+  exportMatrixXlsx().catch(e => alert('Excel oluşturulamadı: ' + (e && e.message ? e.message : e)));
+};
 
-function exportMatrixXlsx() {
+async function exportMatrixXlsx() {
   if (!STATE.donem) return toast('Önce bir dönem açın');
-  if (!XLSX) return alert('Excel kütüphanesi yüklenemedi. İnternet bağlantınızı kontrol edin.');
+  if (!XLSX) toast('Excel kütüphanesi yükleniyor...');
+  const hazir = await ensureXlsx();
+  if (!hazir) return alert('Excel kütüphanesi yüklenemedi. Yerel kütüphane ve internet bağlantınızı kontrol edin.');
 
   const svcCols = STATE.lastRender.svcCols.length ? STATE.lastRender.svcCols : STATE.donem.services;
   const rows = STATE.lastRender.rows || [];
@@ -1133,9 +1329,11 @@ function xlsxKaydet(wb, fileName) {
   }
 }
 
-function ciktiExcel(m) {
-  if (!XLSX) return alert('Excel kütüphanesi yüklenemedi. İnternet bağlantınızı kontrol edin.');
+async function ciktiExcel(m) {
   if (!m.satirlar.length) return toast('Seçilen kapsamda malzeme yok');
+  if (!XLSX) toast('Excel kütüphanesi yükleniyor...');
+  const hazir = await ensureXlsx();
+  if (!hazir) return alert('Excel kütüphanesi yüklenemedi. Yerel kütüphane ve internet bağlantınızı kontrol edin.');
 
   const d = STATE.donem;
   const now = new Date();
@@ -1178,7 +1376,7 @@ function openCiktiModal() {
   const root = $('modalRoot');
 
   root.innerHTML = `<div class="modal-backdrop">
-    <div class="modal modal-wide">
+    <div class="modal modal-wide" style="width:min(1100px,96vw);">
       <h3>🖨 Çıktı / Rapor</h3>
       <label>Servis sütunları</label>
       <div class="seg">
@@ -1246,20 +1444,391 @@ function openCiktiModal() {
     root.innerHTML = '';
     yazdirPenceresi(parcalar, 'Talep Listesi', s.yon);
   };
-  $('ciktiExcelBtn').onclick = () => {
+  $('ciktiExcelBtn').onclick = async () => {
     const m = ciktiModel(secili());
     if (!m.satirlar.length) return toast('Seçilen kapsamda malzeme yok');
-    ciktiExcel(m);
+    const btn = $('ciktiExcelBtn');
+    if (btn) btn.disabled = true;
+    try {
+      await ciktiExcel(m);
+    } catch (e) {
+      alert('Excel oluşturulamadı: ' + (e && e.message ? e.message : e));
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   };
 }
 
+/* ---------------- Değişiklik günlüğü ---------------- */
+
+async function openLogModal() {
+  const root = $('modalRoot');
+  root.innerHTML = `<div class="modal-backdrop">
+    <div class="modal modal-wide" style="width:min(1100px,96vw);">
+      <h3>📜 Değişiklik Günlüğü</h3>
+      <div class="row" style="margin-top:8px;">
+        <input type="text" id="logAra" placeholder="🔍 kullanıcı / işlem / hedef ara..." style="flex:1;min-width:180px;">
+        <button class="btn btn-sm btn-gray" id="logYenile">↻ Yenile</button>
+        <button class="btn btn-sm btn-gray" id="logKapat">Kapat</button>
+      </div>
+      <div class="modal-table-wrap">
+        <table class="modal-table">
+          <thead><tr><th>Zaman</th><th>Kullanıcı</th><th>Tip</th><th>İşlem</th><th>Hedef</th><th>Detay</th></tr></thead>
+          <tbody id="logBody"><tr><td colspan="6">Yükleniyor...</td></tr></tbody>
+        </table>
+      </div>
+      <div class="small-note" style="margin-top:8px;">Son 300 kayıt gösterilir. Günlük yalnızca yöneticiye açıktır.</div>
+    </div>
+  </div>`;
+
+  let kayitlar = [];
+  let acik = true;
+  // Modal yüklenirken kapatılırsa DOM'dan kalkan elemanlara yazmaya çalışma.
+  const govde = () => (acik ? $('logBody') : null);
+
+  const ciz = () => {
+    const body = govde();
+    if (!body) return;
+    const q = aramaNormal($('logAra').value);
+    const list = q
+      ? kayitlar.filter(k => aramaNormal(`${k.kullanici} ${k.tip} ${k.islem} ${k.hedef} ${k.detay}`).includes(q))
+      : kayitlar;
+    body.innerHTML = list.length
+      ? list.map(k => `<tr>
+          <td>${esc(fmtTs(k.zaman))}</td>
+          <td>${esc(k.kullanici || '')}</td>
+          <td>${esc(k.tip || '')}</td>
+          <td>${esc(k.islem || '')}</td>
+          <td>${esc(k.hedef || '')}</td>
+          <td class="detay">${esc(k.detay || '')}</td>
+        </tr>`).join('')
+      : '<tr><td colspan="6" style="text-align:center;">Kayıt yok</td></tr>';
+  };
+  const yukle = async () => {
+    const body = govde();
+    if (!body) return;
+    body.innerHTML = '<tr><td colspan="6">Yükleniyor...</td></tr>';
+    try {
+      kayitlar = await api.listLog(300);
+      ciz();
+    } catch (e) {
+      const b = govde();
+      if (b) b.innerHTML = `<tr><td colspan="6">Günlük yüklenemedi: ${esc(api.firebaseHata(e))}</td></tr>`;
+    }
+  };
+
+  $('logKapat').onclick = () => { acik = false; root.innerHTML = ''; };
+  $('logYenile').onclick = yukle;
+  $('logAra').oninput = ciz;
+  await yukle();
+}
+
+/* ---------------- Rapor ---------------- */
+
+function raporVerisi() {
+  if (!STATE.donem) return null;
+  const donem = STATE.donem;
+  const svcCols = donem.services || [];
+  const svcStats = svcCols.map(s => ({ id: s.id, name: String(s.name || '').trim() || '(adsız)', kalem: 0, toplam: 0 }));
+  const svcIndex = new Map(svcStats.map(s => [s.id, s]));
+  const bransMap = new Map();
+  const enCok = [];
+  let kalem = 0, toplam = 0;
+
+  for (const m of donem.materials || []) {
+    let t = 0;
+    for (const s of svcCols) {
+      const v = cellRaw(m, s.id);
+      if (!v) continue;
+      t += v;
+      const st = svcIndex.get(s.id);
+      if (st) { st.kalem += 1; st.toplam += v; }
+    }
+    if (!t) continue;
+    kalem += 1;
+    toplam += t;
+    enCok.push({ m, total: t });
+
+    const branslar = Array.isArray(m.branslar) && m.branslar.length ? m.branslar : ['(branş yok)'];
+    for (const b of branslar) {
+      const cur = bransMap.get(b) || { ad: b, kalem: 0, toplam: 0 };
+      cur.kalem += 1;
+      cur.toplam += t;
+      bransMap.set(b, cur);
+    }
+  }
+
+  enCok.sort((a, b) => b.total - a.total);
+  return {
+    malzemeSayisi: (donem.materials || []).length,
+    kalem, toplam,
+    svcStats: svcStats.sort((a, b) => b.toplam - a.toplam),
+    branslar: Array.from(bransMap.values()).sort((a, b) => b.toplam - a.toplam),
+    enCok: enCok.slice(0, 15)
+  };
+}
+
+function raporYazdir(r, tarih) {
+  const d = STATE.donem || {};
+  const esc2 = s => esc(s);
+  const svcRows = r.svcStats.map(s => `<tr><td>${esc2(s.name)}</td><td class="num">${s.kalem}</td><td class="num">${s.toplam ? fmt(s.toplam) : ''}</td></tr>`).join('');
+  const bransRows = r.branslar.map(b => `<tr><td>${esc2(b.ad)}</td><td class="num">${b.kalem}</td><td class="num">${b.toplam ? fmt(b.toplam) : ''}</td></tr>`).join('');
+  const enCokRows = r.enCok.map(x => `<tr><td>${esc2(x.m.tanim || '')}</td><td>${esc2(x.m.tasinirKodu || '')}</td><td class="num">${fmt(x.total)}</td></tr>`).join('');
+  const w = window.open('', '_blank');
+  if (!w) return toast('Yazdırma penceresi engellendi — açılır pencereye izin verin');
+  w.document.write(`<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8"><title>Rapor — ${esc2(d.ad || '')}</title>
+  <style>
+    @page{size:A4 landscape;margin:10mm}
+    body{font-family:'Segoe UI',Tahoma,sans-serif;color:#0f172a;font-size:11px}
+    h1{font-size:17px;margin:0 0 2px} h2{font-size:12px;margin:14px 0 5px;color:#334155}
+    .meta{color:#64748b;font-size:10px;margin-bottom:10px}
+    table{width:100%;border-collapse:collapse;margin-bottom:6px}
+    th,td{border:1px solid #cbd5e1;padding:4px 6px;text-align:left}
+    th{background:#f1f5f9;font-size:10px;text-transform:uppercase}
+    td.num{text-align:right;font-variant-numeric:tabular-nums}
+    .kutular{display:flex;gap:8px;margin:8px 0}
+    .kutu{border:1px solid #cbd5e1;border-radius:6px;padding:7px 10px;min-width:110px}
+    .kutu b{display:block;font-size:16px;color:#1d4ed8}
+    .kutu span{font-size:9px;color:#64748b}
+  </style></head><body>
+  <h1>${esc2(d.ad || 'Rapor')} — Talep Raporu</h1>
+  <div class="meta">${esc2(tarih)} · ${r.malzemeSayisi} malzeme · ${r.svcStats.length} servis · ${r.kalem} talepli kalem</div>
+  <div class="kutular">
+    <div class="kutu"><b>${r.malzemeSayisi}</b><span>Malzeme</span></div>
+    <div class="kutu"><b>${r.kalem}</b><span>Talepli kalem</span></div>
+    <div class="kutu"><b>${fmt(r.toplam || 0)}</b><span>Toplam miktar</span></div>
+    <div class="kutu"><b>${r.svcStats.filter(s => s.toplam > 0).length}</b><span>Talep giren servis</span></div>
+  </div>
+  <h2>Servisler</h2><table><thead><tr><th>Servis</th><th>Kalem</th><th>Toplam</th></tr></thead><tbody>${svcRows}</tbody></table>
+  <h2>Branşlar</h2><table><thead><tr><th>Branş</th><th>Kalem</th><th>Toplam</th></tr></thead><tbody>${bransRows}</tbody></table>
+  <h2>En Çok Talep Edilen 15 Malzeme</h2><table><thead><tr><th>Malzeme</th><th>Taşınır Kodu</th><th>Toplam</th></tr></thead><tbody>${enCokRows}</tbody></table>
+  </body></html>`);
+  w.document.close();
+  w.focus();
+  setTimeout(() => w.print(), 250);
+}
+
+async function openRaporModal() {
+  if (!STATE.donem) return toast('Önce bir dönem açın');
+  const r = raporVerisi();
+  if (!r) return;
+  const tarih = new Date().toLocaleString('tr-TR');
+  const root = $('modalRoot');
+
+  const svcRows = r.svcStats.map(s => `<tr><td>${esc(s.name)}</td><td>${s.kalem}</td><td style="text-align:right;">${s.toplam ? fmt(s.toplam) : ''}</td></tr>`).join('');
+  const bransRows = r.branslar.map(b => `<tr><td>${esc(b.ad)}</td><td>${b.kalem}</td><td style="text-align:right;">${b.toplam ? fmt(b.toplam) : ''}</td></tr>`).join('');
+  const enCokRows = r.enCok.map(x => `<tr><td>${esc(x.m.tanim || '')}</td><td>${esc(x.m.tasinirKodu || '')}</td><td style="text-align:right;">${fmt(x.total)}</td></tr>`).join('');
+
+  root.innerHTML = `<div class="modal-backdrop">
+    <div class="modal modal-wide" style="width:min(1100px,96vw);">
+      <h3>📊 Rapor — ${esc(STATE.donem.ad || '')}</h3>
+      <div class="hint">${esc(tarih)} · Bir malzeme birden fazla branşa bağlıysa branş toplamlarında her branşta sayılır.</div>
+      <div class="rapor-grid">
+        <div class="rapor-kart"><div class="sayi">${r.malzemeSayisi}</div><div class="etiket">Malzeme</div></div>
+        <div class="rapor-kart"><div class="sayi">${r.kalem}</div><div class="etiket">Talepli kalem</div></div>
+        <div class="rapor-kart"><div class="sayi">${fmt(r.toplam || 0)}</div><div class="etiket">Toplam miktar</div></div>
+        <div class="rapor-kart"><div class="sayi">${r.svcStats.filter(s => s.toplam > 0).length}</div><div class="etiket">Talep giren servis</div></div>
+      </div>
+      <div class="rapor-section"><h4>Servisler</h4>
+        <div class="modal-table-wrap"><table class="modal-table"><thead><tr><th>Servis</th><th>Kalem</th><th>Toplam</th></tr></thead><tbody>${svcRows || '<tr><td colspan="3">Kayıt yok</td></tr>'}</tbody></table></div>
+      </div>
+      <div class="rapor-section"><h4>Branşlar</h4>
+        <div class="modal-table-wrap"><table class="modal-table"><thead><tr><th>Branş</th><th>Kalem</th><th>Toplam</th></tr></thead><tbody>${bransRows || '<tr><td colspan="3">Kayıt yok</td></tr>'}</tbody></table></div>
+      </div>
+      <div class="rapor-section"><h4>En Çok Talep Edilen 15 Malzeme</h4>
+        <div class="modal-table-wrap"><table class="modal-table"><thead><tr><th>Malzeme</th><th>Taşınır Kodu</th><th>Toplam</th></tr></thead><tbody>${enCokRows || '<tr><td colspan="3">Kayıt yok</td></tr>'}</tbody></table></div>
+      </div>
+      <div class="actions" style="margin-top:12px;">
+        <button class="btn btn-gray" id="raporKapat">Kapat</button>
+        <button class="btn btn-green" id="raporExcel">⬇️ Excel</button>
+        <button class="btn btn-orange" id="raporYazdir">🖨 Yazdır</button>
+      </div>
+    </div>
+  </div>`;
+
+  $('raporKapat').onclick = () => { root.innerHTML = ''; };
+  $('raporYazdir').onclick = () => raporYazdir(r, tarih);
+  $('raporExcel').onclick = async () => {
+    if (!XLSX) toast('Excel kütüphanesi yükleniyor...');
+    const hazir = await ensureXlsx();
+    if (!hazir) return alert('Excel kütüphanesi yüklenemedi.');
+    const wb = XLSX.utils.book_new();
+    const ozet = [
+      ['Rapor', STATE.donem.ad || ''],
+      ['Tarih', tarih],
+      ['Malzeme', r.malzemeSayisi],
+      ['Talepli kalem', r.kalem],
+      ['Toplam miktar', r.toplam],
+      ['Talep giren servis', r.svcStats.filter(s => s.toplam > 0).length]
+    ];
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(ozet), 'Özet');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Servis', 'Kalem', 'Toplam']].concat(r.svcStats.map(s => [s.name, s.kalem, s.toplam]))), 'Servisler');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Branş', 'Kalem', 'Toplam']].concat(r.branslar.map(b => [b.ad, b.kalem, b.toplam]))), 'Branşlar');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Malzeme', 'Taşınır Kodu', 'Toplam']].concat(r.enCok.map(x => [x.m.tanim || '', x.m.tasinirKodu || '', x.total]))), 'En Çok');
+    xlsxKaydet(wb, `rapor-${dosyaAdiSlug(STATE.donem.ad)}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    toast('Rapor indirildi');
+  };
+}
+
+/* ---------------- İD eşleştirme ---------------- */
+
+const idTasinirNormal = v => String(v === undefined || v === null ? '' : v)
+  .replace(/\s/g, '').replace(/[./\\]/g, '_').trim();
+
+async function openIdModal() {
+  if (!STATE.donem) return toast('Önce bir dönem açın');
+  const root = $('modalRoot');
+  root.innerHTML = `<div class="modal-backdrop">
+    <div class="modal modal-wide" style="width:min(1100px,96vw);">
+      <h3>🔗 İD Eşleştirme</h3>
+      <div class="hint">Stok döküm Excel'indeki <b>TAŞINIR KODU</b> + <b>İD</b> sütunlarını hafızaya alır; dönem malzemeleriyle eşleştirir.</div>
+      <div class="row" style="margin-top:10px;">
+        <label class="btn btn-sm btn-green" style="display:inline-block;">📂 Stok Excel
+          <input type="file" id="idFile" accept=".xlsx,.xls,.csv" style="display:none;">
+        </label>
+        <button class="btn btn-sm btn-gray" id="idYenile">↻ Hafızayı Yükle</button>
+        <button class="btn btn-sm btn-gray" id="idKapat">Kapat</button>
+      </div>
+      <div id="idDurum" class="id-durum"></div>
+      <div id="idSonuc" class="modal-table-wrap" style="margin-top:10px;"></div>
+      <div class="actions" style="margin-top:10px;">
+        <button class="btn btn-green" id="idExcel" disabled>⬇️ İD Listesini Excel İndir</button>
+      </div>
+    </div>
+  </div>`;
+
+  let map = {};
+  let satirlar = [];
+  let acik = true;
+
+  const ciz = () => {
+    if (!acik) return;
+    const durumEl = $('idDurum'), sonucEl = $('idSonuc'), excelEl = $('idExcel');
+    if (!durumEl || !sonucEl) return;
+    const mats = STATE.donem.materials || [];
+    let eslesen = 0;
+    satirlar = mats.map(m => {
+      const kayit = map[idTasinirNormal(m.tasinirKodu)];
+      if (kayit && kayit.id) eslesen++;
+      return { m, id: kayit ? kayit.id : '' };
+    });
+    const eksik = mats.length - eslesen;
+    durumEl.innerHTML = `<span class="badge">${Object.keys(map).length} hafıza kaydı</span>` +
+      `<span class="badge" style="background:#dcfce7;color:#166534;">${eslesen} eşleşen</span>` +
+      `<span class="badge" style="background:#fee2e2;color:#991b1b;">${eksik} eşleşmeyen</span>`;
+    const ilk = satirlar.slice(0, 300);
+    sonucEl.innerHTML = `<table class="modal-table"><thead><tr><th>Taşınır Kodu</th><th>Malzeme</th><th>İD</th></tr></thead><tbody>` +
+      (ilk.length
+        ? ilk.map(r => `<tr><td>${esc(r.m.tasinirKodu || '')}</td><td>${esc(r.m.tanim || '')}</td><td>${esc(r.id || '—')}</td></tr>`).join('')
+        : '<tr><td colspan="3">Malzeme yok</td></tr>') +
+      `</tbody></table>`;
+    if (excelEl) excelEl.disabled = !satirlar.length;
+  };
+
+  const yukle = async () => {
+    try {
+      const h = await api.getStokHafiza();
+      map = (h && h.map) || {};
+    } catch (e) {
+      toast('Hafıza yüklenemedi: ' + api.firebaseHata(e));
+    } finally {
+      ciz();
+    }
+  };
+
+  $('idKapat').onclick = () => { acik = false; root.innerHTML = ''; };
+  $('idYenile').onclick = yukle;
+
+  $('idFile').addEventListener('change', async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    if (!XLSX) toast('Excel kütüphanesi yükleniyor...');
+    const hazir = await ensureXlsx();
+    if (!hazir) {
+      e.target.value = '';
+      alert('Excel kütüphanesi yüklenemedi.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = async evt => {
+      try {
+        const wb = XLSX.read(new Uint8Array(evt.target.result), { type: 'array' });
+        const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
+        if (!rows.length) { alert('Dosya boş görünüyor.'); return; }
+
+        const keys = Object.keys(rows[0]);
+        const bul = adlar => {
+          for (const ad of adlar) {
+            const sade = aramaNormal(ad).replace(/\s/g, '');
+            const ham = keys.find(k => aramaNormal(k).replace(/\s/g, '') === sade);
+            if (ham) return ham;
+          }
+          return null;
+        };
+        const tasKey = bul(['TAŞINIR KODU', 'Taşınır Kodu', 'Tasinir Kodu', 'TasinirKodu', 'Stok Kodu']);
+        const idKey = bul(['İD', 'ID', 'Malzeme İD', 'Malzeme ID', 'Stok ID', 'Malzeme_Id']);
+        if (!tasKey || !idKey) throw new Error('"TAŞINIR KODU" ve "İD" sütunları birlikte bulunamadı');
+
+        const yeni = { ...map };
+        let okuma = 0, atlanan = 0;
+        for (const r of rows) {
+          const tas = idTasinirNormal(r[tasKey]);
+          const id = String(r[idKey] || '').replace(/\.0$/, '').trim();
+          if (!tas || !id) { atlanan++; continue; }
+          yeni[tas] = { id, kaynak: 'stok' };
+          okuma++;
+        }
+        if (!okuma) throw new Error('Geçerli TAŞINIR KODU / İD satırı bulunamadı');
+
+        await api.saveStokHafiza(yeni);
+        map = yeni;
+        ciz();
+        api.logEkle('İD', 'Stok listesi yüklendi', file.name, `${okuma} satır, ${atlanan} boş`);
+        toast(`${okuma} İD hafızaya alındı`);
+      } catch (err) {
+        alert('Stok listesi okunamadı: ' + (err && err.message ? err.message : err));
+      } finally {
+        e.target.value = '';
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  });
+
+  $('idExcel').onclick = async () => {
+    if (!XLSX) toast('Excel kütüphanesi yükleniyor...');
+    const hazir = await ensureXlsx();
+    if (!hazir) return alert('Excel kütüphanesi yüklenemedi.');
+    const aoa = [['Taşınır Kodu', 'Malzeme Tanımı', 'SUT Kodu', 'İD']];
+    satirlar.forEach(r => aoa.push([r.m.tasinirKodu || '', r.m.tanim || '', r.m.sutKodu || '', r.id || '']));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'İD Listesi');
+    xlsxKaydet(wb, `id-listesi-${dosyaAdiSlug(STATE.donem.ad)}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    toast('İD listesi indirildi');
+  };
+
+  await yukle();
+}
+
+$('logBtn').onclick = () => openLogModal().catch(e => alert('Günlük açılamadı: ' + (e && e.message ? e.message : e)));
+$('raporBtn').onclick = () => openRaporModal().catch(e => alert('Rapor açılamadı: ' + (e && e.message ? e.message : e)));
+$('idBtn').onclick = () => openIdModal().catch(e => alert('İD eşleştirme açılamadı: ' + (e && e.message ? e.message : e)));
+
 /* ---------------- Excel yükleme ---------------- */
 
-$('fileInput').addEventListener('change', e => {
+$('fileInput').addEventListener('change', async e => {
   const file = e.target.files[0];
   if (!file) return;
   if (!STATE.activeDonemId) { e.target.value = ''; return toast('Önce soldan bir dönem açın'); }
-  if (!XLSX) { alert('Excel kütüphanesi yüklenemedi.'); return; }
+
+  const input = e.target;
+  $('dataStatus').textContent = 'Excel kütüphanesi yükleniyor...';
+  const hazir = await ensureXlsx();
+  if (!hazir) {
+    input.value = '';
+    $('dataStatus').textContent = 'Kütüphane yüklenemedi';
+    alert('Excel kütüphanesi yüklenemedi. Yerel kütüphane ve internet bağlantınızı kontrol edin.');
+    return;
+  }
 
   $('dataStatus').textContent = 'Okunuyor...';
 
@@ -1275,47 +1844,67 @@ $('fileInput').addEventListener('change', e => {
         return;
       }
 
+      // Sütun adları büyük/küçük harf ve Türkçe karakter farkı gözetmeden eşlenir
+      // (ör. "TAŞINIR KODU", "TasinirKodu", "MALZEME TANIMI" de bulunur).
+      const kolonSade = new Map();
+      const sutunAdlari = new Map();
+      for (const r of rows) {
+        for (const k of Object.keys(r)) {
+          if (!kolonSade.has(k)) kolonSade.set(k, aramaNormal(k).replace(/\s/g, ''));
+          const sade = kolonSade.get(k);
+          if (!sutunAdlari.has(sade)) sutunAdlari.set(sade, k);
+        }
+      }
+
+      const alanlar = {
+        tanim: ['Malzeme Tanımı', 'Malzeme Adı', 'Malzeme', 'Malzeme Adi'],
+        tasinir: ['Taşınır Kodu', 'TaşınırKodu', 'Tasinir Kodu', 'TasinirKodu'],
+        sut: ['SutKodu', 'SUT Kodu', 'Sut Kodu', 'SUTKodu'],
+        smt: ['Teknik Şartname Kodu', 'SMT Kodu', 'SMTKodu', 'SMT'],
+        kat: ['Kategori Adı', 'Branş', 'Brans', 'Kategori']
+      };
+      Object.keys(alanlar).forEach(k => {
+        alanlar[k] = alanlar[k].map(v => aramaNormal(v).replace(/\s/g, ''));
+      });
+
+      const getVal = (r, sadeKeys) => {
+        for (const sade of sadeKeys) {
+          const ham = sutunAdlari.get(sade);
+          if (ham && r[ham] !== undefined && r[ham] !== '') return String(r[ham]).trim();
+        }
+        return '';
+      };
+
       const materials = [];
-      const branslar = [];
+      const materialMap = new Map();
+      const bransSet = new Set();
 
-      rows.forEach(r => {
-        // Sütun adları büyük/küçük harf ve Türkçe karakter farkı gözetmeden eşlenir
-        // (ör. "TAŞINIR KODU", "TasinirKodu", "MALZEME TANIMI" de bulunur).
-        const sutunAdlari = Object.keys(r).map(k => ({ ham: k, sade: aramaNormal(k).replace(/\s/g, '') }));
-        const getVal = keys => {
-          for (const k of keys) {
-            if (r[k] !== undefined && r[k] !== '') return String(r[k]).trim();
-            const aranan = aramaNormal(k).replace(/\s/g, '');
-            const esles = sutunAdlari.find(x => x.sade === aranan);
-            const cleanK = esles ? esles.ham : null;
-            if (cleanK && r[cleanK] !== undefined && r[cleanK] !== '') return String(r[cleanK]).trim();
-          }
-          return '';
-        };
+      for (const r of rows) {
+        const tanim = getVal(r, alanlar.tanim);
+        const tasinir = getVal(r, alanlar.tasinir);
+        const sut = getVal(r, alanlar.sut);
+        const smt = getVal(r, alanlar.smt);
+        const kat = getVal(r, alanlar.kat);
 
-        const tanim = getVal(['Malzeme Tanımı', 'Malzeme Adı', 'Malzeme', 'Malzeme Adi']);
-        const tasinir = getVal(['Taşınır Kodu', 'TaşınırKodu', 'Tasinir Kodu', 'TasinirKodu']);
-        const sut = getVal(['SutKodu', 'SUT Kodu', 'Sut Kodu', 'SUTKodu']);
-        const smt = getVal(['Teknik Şartname Kodu', 'SMT Kodu', 'SMTKodu', 'SMT']);
-        const kat = getVal(['Kategori Adı', 'Branş', 'Brans', 'Kategori']);
-
-        if (!tanim && !tasinir) return;
+        if (!tanim && !tasinir) continue;
 
         const key = tasinir || sut;
-        if (!key) return;
+        if (!key) continue;
 
-        const mevcut = materials.find(m => m.key === key);
+        const mevcut = materialMap.get(key);
         if (!mevcut) {
-          materials.push({
+          const m = {
             key, sutKodu: sut, tasinirKodu: tasinir, tanim,
             branslar: kat ? [kat] : [], smtKodu: smt
-          });
+          };
+          materialMap.set(key, m);
+          materials.push(m);
         } else if (kat && !mevcut.branslar.includes(kat)) {
           mevcut.branslar.push(kat);
         }
 
-        if (kat && !branslar.includes(kat)) branslar.push(kat);
-      });
+        if (kat) bransSet.add(kat);
+      }
 
       if (materials.length === 0) {
         alert("Excel'de uygun sütunlar bulunamadı.\nLütfen 'Malzeme Tanımı' ve 'Taşınır Kodu' sütunlarının olduğundan emin olun.");
@@ -1323,6 +1912,7 @@ $('fileInput').addEventListener('change', e => {
         return;
       }
 
+      const branslar = Array.from(bransSet);
       $('dataStatus').textContent = `${materials.length} kaydediliyor...`;
 
       const res = await api.saveMaterials(STATE.activeDonemId, materials, branslar, { name: file.name });
@@ -1338,7 +1928,7 @@ $('fileInput').addEventListener('change', e => {
       alert('Excel yüklenemedi: ' + err.message);
       $('dataStatus').textContent = 'Kayıt hatası';
     } finally {
-      e.target.value = '';
+      input.value = '';
     }
   };
   reader.readAsArrayBuffer(file);

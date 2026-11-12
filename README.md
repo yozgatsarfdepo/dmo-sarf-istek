@@ -29,6 +29,7 @@ public/                     → Cloudflare Pages'in yayınlayacağı klasör
   js/print.js               → sayfalı yazdırma (yinelenen başlık + n/N sayfa numarası)
   js/admin.js               → Admin paneli mantığı
   js/service.js             → Servis portalı mantığı
+  vendor/xlsx-0.18.5.full.min.js → Excel kütüphanesi (yalnızca gerektiğinde yüklenir)
 functions/s/[[token]].js    → /s/<token> kısa linkini service.html'e yönlendirir (URL değişmez)
 firestore.rules             → ⚠️ Yönetici e-postanızı buraya yazacaksınız
 firebase.json / .firebaserc → Kural dağıtımı için
@@ -36,6 +37,35 @@ netlify.toml                → (eski) Netlify yapılandırması, arşiv
 legacy-apps-script/         → Eski Google Apps Script sürümü (arşiv)
   Yonlendirme.gs            → Eski ?token= linklerini portala yönlendirir
 ```
+
+### Performans notları
+
+- Matris tablosu sayfalanır (varsayılan **200 satır**); sayfa boyutu 100/200/500/1000/Tümü.
+- Servis portalı da sayfalanır (varsayılan **200 satır**); arama 220 ms geciktirilir.
+- Excel kütüphanesi ilk açılışta yüklenmez; yükleme/indirme anında yerelden (`vendor/`), yoksa CDN'den gelir.
+- Hücre kaydı tüm tabloyu yeniden çizmez; yalnızca ilgili satır ve toplamlar güncellenir.
+- Arama 220 ms geciktirilir; arama metni malzeme yüklenirken bir kez hazırlanır.
+- Yönetici girişinde yetki doğrulaması birkaç kez denenir: Firestore jetonu birkaç yüz ms
+  gecikmeli yansıdığında yetkili hesap yanlışlıkla "yetkisiz" sayılmaz.
+- Malzeme listesi **tek özet + birkaç parça dokümanda** tutulur: 700 malzeme = 700 okuma yerine 1-2 okuma.
+- Liste sürümü değişmediyse tarayıcı önbelleğinden gelir; her açılışta yeniden okunmaz.
+- Şartname listesi **tek indeks dokümanından** okunur: 548 dosya = 1 okuma.
+- Aynı Excel yeniden yüklendiğinde malzeme belgeleri tek tek yazılmaz; özet/parçalar yenilenir.
+
+### Yeni liste biçimine geçiş (tek seferlik)
+
+`listeler` koleksiyonu boşsa, dönem ilk açılışta eski `malzemeler` alt koleksiyonundan
+okunur ve otomatik olarak `listeler` özetine + parçalarına taşınır (3.500 malzeme için ~10 sn).
+Eski koleksiyon **silinmez**; sorun çıkarsa geri dönüş güvenlidir. Taşıma sonrası aynı
+dönemin açılışı **0,4 sn**'ye iner. Silmek isterseniz taşıma tamamlandıktan sonra
+`donemler/{id}/malzemeler` alt koleksiyonunu konsoldan temizleyebilirsiniz.
+
+### Yönetici araçları (üst çubuk)
+
+- **📜 Günlük:** Son 300 değişikliği (dönem, servis, Excel, miktar, İD) kullanıcı ve zamanıyla listeler.
+- **📊 Rapor:** Servis ve branş bazında kalem/toplam özeti; en çok talep edilen 15 malzeme; Excel ve yazdırma.
+- **🔗 İD:** Stok döküm Excel'indeki `TAŞINIR KODU` + `İD` sütunlarını hafızaya alır, dönem malzemeleriyle eşleştirir ve İD listesini Excel olarak verir.
+- Günlük ve İD hafızası yöneticiye özeldir (`gunluk`, `stokHafiza` kuralları).
 
 ---
 
@@ -64,7 +94,7 @@ legacy-apps-script/         → Eski Google Apps Script sürümü (arşiv)
    > ⚠️ **ÖNEMLİ:** `firestore.rules` içindeki `'admin@ornek.com'` satırını **kendi yönetici
    > e-posta adresinizle değiştirmeden** deploy etmeyin — aksi hâlde kendi hesabınız kilitlenir.
    > Mevcut kurallarınız çalışıyorsa e-posta listeniz zaten doğrudur; o durumda yalnızca
-   > `sartnameler` bloğunu eklemeniz yeterlidir.
+   > aşağıdaki blokları eklemeniz yeterlidir.
 
    **Kuralları CLI olmadan eklemek (en hızlı yol):**
    <https://console.firebase.google.com/project/dmo-sarf-ist/firestore/rules> adresini açın,
@@ -82,7 +112,34 @@ legacy-apps-script/         → Eski Google Apps Script sürümü (arşiv)
        allow write: if isAdmin();
      }
    }
+
+   match /listeler/{donemId} {
+     allow read: if true;
+     allow write: if isAdmin();
+
+     match /parcalar/{parca} {
+       allow read: if true;
+       allow write: if isAdmin();
+     }
+   }
+
+   match /sartnameIndeksi/{belge} {
+     allow read: if true;
+     allow write: if isAdmin();
+   }
+
+   match /gunluk/{kayit} {
+     allow read, write: if isAdmin();
+   }
+
+   match /stokHafiza/{belge} {
+     allow read, write: if isAdmin();
+   }
    ```
+
+   > **Yeni sürüm:** Malzeme listesi `listeler`, şartname listesi `sartnameIndeksi`
+   > üzerinden okunur (700 malzeme = 1-2 okuma). Bu bloklar yayınlanmazsa uygulama
+   > otomatik olarak eski yönteme düşer; performans kazancı için ekleyin.
 
    > Panel bunu sizin yerinize de yapar: şartname bölümünde yetki hatası görürseniz
    > **📋 Kural metnini kopyala** düğmesine basın, konsolda yapıştırıp Yayınla deyin.

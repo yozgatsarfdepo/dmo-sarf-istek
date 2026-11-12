@@ -11,7 +11,7 @@ service cloud.firestore {
     function isAdmin() {
       return request.auth != null
           && request.auth.token.email in [
-               'admin@ornek.com'
+               'yozgatsarfdepo@gmail.com'
              ];
     }
 
@@ -42,6 +42,34 @@ service cloud.firestore {
         allow read: if true;
         allow write: if isAdmin();
       }
+    }
+
+    // ---------------- Malzeme listesi özeti (yeni biçim) ----------------
+    // 700 malzeme = 700 okuma yerine 1-2 okuma. Veri gizli değildir.
+    match /listeler/{donemId} {
+      allow read: if true;
+      allow write: if isAdmin();
+
+      match /parcalar/{parca} {
+        allow read: if true;
+        allow write: if isAdmin();
+      }
+    }
+
+    // ---------------- Şartname listesi indeksi ----------------
+    // Yalnızca dosya bilgileri (ad, boyut, parça sayısı) tutulur; herkes okur.
+    match /sartnameIndeksi/{belge} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // ---------------- Değişiklik günlüğü ve İD hafızası ----------------
+    match /gunluk/{kayit} {
+      allow read, write: if isAdmin();
+    }
+
+    match /stokHafiza/{belge} {
+      allow read, write: if isAdmin();
     }
 
     // ---------------- Servis portalı verisi ----------------
