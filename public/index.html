@@ -45,7 +45,9 @@
 
   <div class="topbar">
     <div class="brand">
-      <button class="btn btn-sm btn-gray" id="sidebarToggle" title="Sol menüyü gizle">«</button>
+      <button class="btn btn-sm btn-gray" id="sidebarToggle" title="Sol menüyü gizle (Ctrl+B)" aria-expanded="true" aria-controls="solMenu">
+        <span class="st-ico" aria-hidden="true">«</span><span class="st-txt">Menüyü gizle</span><span class="st-kisa">Menü</span>
+      </button>
       🛠️ A Grubu Sarf İstek <span class="tag">Admin</span>
       <span class="tag tag-surum" id="surumEtiket" title="Yüklü sürüm — güncel değilse Ctrl+F5">v2.2</span>
     </div>
@@ -63,7 +65,7 @@
   <div class="layout">
 
     <!-- ---------------- SOL PANEL ---------------- -->
-    <aside class="sidebar">
+    <aside class="sidebar" id="solMenu">
 
       <section class="card">
         <div class="card-h">
@@ -191,7 +193,8 @@
       <div id="emptyState" class="empty-state">
         <div class="big">📁</div>
         <div><b>Henüz dönem seçilmedi</b></div>
-        <div class="hint">Soldaki panelden bir dönem oluşturun veya açın.</div>
+        <div class="hint" id="emptyHint">Soldaki panelden bir dönem oluşturun veya açın.</div>
+        <button class="btn btn-sm btn-gray hidden" id="emptyMenuBtn" style="margin-top:10px;">☰ Menüyü göster</button>
       </div>
 
       <section id="donemPanel" class="workspace hidden">

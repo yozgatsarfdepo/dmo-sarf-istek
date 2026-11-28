@@ -1371,7 +1371,7 @@ function observeTableWrap() {
   if (!wrap || typeof ResizeObserver === 'undefined' || _wrapObserver) return;
   _wrapObserver = new ResizeObserver(() => {
     if (!STATE.donem) return;
-    applyColWidths(STATE.donem.services.length);
+    applyColWidths(gorunumKolonlari().length);
   });
   _wrapObserver.observe(wrap);
 }
@@ -1382,7 +1382,7 @@ let _rsz = null;
 window.addEventListener('resize', () => {
   clearTimeout(_rsz);
   _rsz = setTimeout(() => {
-    if (STATE.donem) applyColWidths(STATE.donem.services.length);
+    if (STATE.donem) applyColWidths(gorunumKolonlari().length);
   }, 150);
 });
 
@@ -3262,15 +3262,28 @@ function setSidebarCollapsed(v, save) {
   document.body.classList.toggle('sidebar-collapsed', collapsed);
   const btn = $('sidebarToggle');
   if (btn) {
-    btn.textContent = collapsed ? '»' : '«';
-    btn.title = collapsed ? 'Sol menüyü göster' : 'Sol menüyü gizle';
+    const ico = btn.querySelector('.st-ico');
+    const txt = btn.querySelector('.st-txt');
+    if (ico) ico.textContent = collapsed ? '»' : '«';
+    if (txt) txt.textContent = collapsed ? 'Menüyü göster' : 'Menüyü gizle';
+    btn.title = collapsed ? 'Sol menüyü göster (Ctrl+B)' : 'Sol menüyü gizle (Ctrl+B)';
+    btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
   }
   if (save) {
     try { localStorage.setItem(SIDEBAR_KEY, collapsed ? '1' : '0'); } catch (e) { /* yoksay */ }
   }
+  // Menü gizliyken "soldaki panel" ifadesi yanıltıcı olur; boş ekranda
+  // doğrudan menüyü açan bir düğme gösterilir.
+  const bos = $('emptyHint'), bosBtn = $('emptyMenuBtn');
+  if (bos) bos.textContent = collapsed
+    ? 'Dönem açmak için sol menüyü gösterin.'
+    : 'Soldaki panelden bir dönem oluşturun veya açın.';
+  if (bosBtn) bosBtn.classList.toggle('hidden', !collapsed);
   if (STATE.donem) {
-    applyColWidths(STATE.donem.services.length);
-    setTimeout(() => applyColWidths(STATE.donem.services.length), 220);
+    // Panel genişliği değişti: sütun genişliklerini yeni alana göre hesapla.
+    const hesapla = () => { if (STATE.donem) applyColWidths(gorunumKolonlari().length); };
+    hesapla();
+    setTimeout(hesapla, 220);
   }
 }
 
@@ -3283,6 +3296,9 @@ function initSidebar() {
 $('sidebarToggle').onclick = () => {
   setSidebarCollapsed(!document.body.classList.contains('sidebar-collapsed'), true);
 };
+
+const bosMenuBtn = $('emptyMenuBtn');
+if (bosMenuBtn) bosMenuBtn.onclick = () => setSidebarCollapsed(false, true);
 
 initSidebar();
 

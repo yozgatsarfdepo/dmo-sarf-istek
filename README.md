@@ -548,10 +548,15 @@ Firebase Authentication, `localhost` alan adına izin verir; ek ayar gerekmez.
 
 **Admin paneli** iki sütunlu tam ekran düzendir; sayfa kaymaz, yalnızca tablo kendi içinde kayar.
 
-- Sol panel: dönemler, Excel, servisler, şartnameler. Üstteki **«** düğmesi veya **Ctrl+B** ile
-  gizlenip gösterilir; tercih tarayıcıda hatırlanır (`localStorage`).
+- Sol panel: dönemler, Excel, servisler, şartnameler. Üst çubuktaki **« Menüyü gizle** düğmesi
+  veya **Ctrl+B** ile gizlenip gösterilir; tercih tarayıcıda hatırlanır (`localStorage`).
+  Menü gizliyken düğme **» Menüyü göster** olur (dar ekranda yalnız `»` simgesi görünür).
 - **Menü gizlenince** kazanılan genişlik doğrudan **Malzeme Tanımı sütununa** eklenir
-  (ör. 1440 px ekranda 220 px → 437 px) ve gerekirse yatay kaydırma tamamen kalkar.
+  (1440 px ekranda ölçülen: tablo 1.067 px → 1.401 px, Tanım sütunu 339 px → 653 px).
+  Görünüm seçici (servis / branş / kişi) açıksa sütun genişlikleri ekrandaki kolon sayısına
+  göre yeniden hesaplanır.
+- Menü gizliyken henüz dönem seçilmemişse boş ekranda **☰ Menüyü göster** düğmesi çıkar
+  (yanlışlıkla kapalı kalan menüde kaybolmamak için).
 - Sağ panel: seçili dönemin istek tablosu (başlık + filtre satırı yapışkan).
 - **TOPLAM sütunu 96 px sabittir ve sağ kenara yapışıktır.** Servis eklendikçe servis sütunları
   önce daralır (en az 64 px), yer bitince tablo yatay kayar; TOPLAM her zaman sağda görünür.

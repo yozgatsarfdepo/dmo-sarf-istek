@@ -290,11 +290,23 @@ body.app-mode #app{ height:100vh; display:flex; flex-direction:column; gap:10px;
   font-size:11.5px; font-weight:600; color:var(--ink-2);
 }
 
-/* ---------- Sol menÃƒÂ¼ gizleme ---------- */
+/* ---------- Sol menü gizleme ---------- */
 .layout{ transition:grid-template-columns .18s ease; }
 body.sidebar-collapsed .layout{ grid-template-columns:minmax(0,1fr); gap:0; }
 body.sidebar-collapsed .sidebar{ display:none; }
-body.sidebar-collapsed #sidebarToggle{ background:var(--brand); color:#fff; }
+body.sidebar-collapsed #sidebarToggle{ background:var(--brand); color:#fff; border-color:var(--brand); }
+#sidebarToggle{ display:inline-flex; align-items:center; gap:5px; flex:none; }
+#sidebarToggle .st-ico{ font-size:13px; line-height:1; }
+#sidebarToggle .st-txt,
+#sidebarToggle .st-kisa{ font-size:11.5px; font-weight:700; letter-spacing:.2px; }
+#sidebarToggle .st-kisa{ display:none; }
+@media (max-width: 1180px){
+  #sidebarToggle .st-txt{ display:none; }
+  #sidebarToggle .st-kisa{ display:inline; }
+}
+@media (max-width: 980px){
+  #sidebarToggle .st-kisa{ display:none; }
+}
 /* Ã…Âartname listesi araÃƒÂ§ ÃƒÂ§ubuÃ„Å¸u ve seÃƒÂ§im kutularÃ„Â± */
 .sart-tools{
   display:flex; align-items:center; gap:6px; flex-wrap:wrap;
