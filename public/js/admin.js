@@ -83,6 +83,7 @@ function showApp() {
   showOnly('app');
   $('userEmail').textContent = (STATE.user && STATE.user.email) || '';
   loadDonemler();
+  loadGenelLinks();
   renderSartList();
 }
 
@@ -185,6 +186,7 @@ async function loadDonemler() {
     STATE.donemler = await api.listDonemler();
     renderDonemList();
     renderSvcDonemPicker();
+    renderGenelDonemPicker();
   } catch (e) {
     $('donemList').innerHTML = '<div class="hint" style="color:#b91c1c;">Dönemler yüklenemedi: ' + esc(e.message) + '</div>';
   }
@@ -209,6 +211,420 @@ function seciliListeler() {
   if (STATE.activeDonemId && !secili.includes(STATE.activeDonemId)) secili.unshift(STATE.activeDonemId);
   return secili;
 }
+
+/* ---------------- Genel kayıt linki (kişi bazlı giriş) ---------------- */
+
+let genelLinkler = [];
+
+// Genel link adresi: PORTAL_BASE_URL'den türetilir, böylece panel nereden
+// açılırsa açılsın paylaşılan adres canlı siteyi gösterir.
+function genelUrl(kod) {
+  const k = encodeURIComponent(String(kod || ''));
+  const base = String(PORTAL_BASE_URL || '').trim();
+  if (base) {
+    try {
+      const u = new URL(base);
+      // ".../service.html?token={token}" → ".../genel?kod=<kod>"
+      u.pathname = u.pathname.replace(/[^/]*$/, 'genel');
+      u.search = '?kod=' + k;
+      u.hash = '';
+      return u.toString();
+    } catch (e) { /* göreli adres: aşağıya düş */ }
+  }
+  return location.origin + '/genel?kod=' + k;
+}
+
+function renderGenelDonemPicker() {
+  const el = $('genelDonemPicker');
+  if (!el) return;
+  const list = STATE.donemler || [];
+  if (!list.length) { el.innerHTML = ''; return; }
+  el.innerHTML = '<div class="svc-donem-h">Link hangi listelerde geçerli olsun?</div>' +
+    list.map(d => `<label class="svc-donem-i">
+      <input type="checkbox" value="${esc(d.id)}"${d.id === STATE.activeDonemId ? ' checked' : ''}>
+      ${esc(d.ad || d.id)}
+    </label>`).join('');
+}
+
+async function loadGenelLinks() {
+  renderGenelDonemPicker();
+  try {
+    genelLinkler = await api.listGenelLinkler();
+    renderGenelLinks();
+  } catch (e) {
+    genelLinkler = [];
+    const el = $('genelList');
+    if (el) {
+      el.innerHTML = '<div class="hint" style="color:#b91c1c;">Genel linkler okunamadı: ' +
+        esc(api.firebaseHata(e)) + '</div>';
+    }
+  }
+  await genelTalepleriYukle();
+}
+
+function renderGenelLinks() {
+  const el = $('genelList');
+  if (!el) return;
+  const list = genelLinkler || [];
+  if ($('genelCountBadge')) $('genelCountBadge').textContent = list.length;
+
+  if (!list.length) {
+    el.innerHTML = '<div class="hint">Henüz genel link yok.</div>';
+    return;
+  }
+
+  el.innerHTML = list.map(l => {
+    const kod = String(l.kod || l.id || '');
+    const kisi = Object.keys(l.kisiler || {}).length;
+    const url = genelUrl(kod);
+    return `<div class="svc-list-item">
+      <span class="name" title="${esc(l.ad || kod)}">${esc(l.ad || kod)}${l.aktif === false ? ' <i style="color:#b91c1c;font-style:normal;">(kapalı)</i>' : ''}</span>
+      <span class="lists ${kisi ? '' : 'tek'}" title="${kisi} kişi">👥 ${kisi}</span>
+      <span class="url" title="${esc(url)}">${esc(url)}</span>
+      <button class="btn btn-sm btn-gray" data-kisiler="${esc(kod)}" title="Kişileri yönet">👥</button>
+      <button class="btn btn-sm btn-gray" data-gcopy="${esc(url)}" title="Genel linki kopyala">📋</button>
+      <button class="btn btn-sm btn-red" data-gdel="${esc(kod)}" title="Genel linki sil">🗑</button>
+    </div>`;
+  }).join('');
+
+  el.querySelectorAll('[data-kisiler]').forEach(b => {
+    b.onclick = () => openKisiModal(b.dataset.kisiler);
+  });
+  el.querySelectorAll('[data-gcopy]').forEach(b => {
+    b.onclick = async () => {
+      const ok = await copyText(b.dataset.gcopy);
+      toast(ok ? 'Genel link kopyalandı' : 'Kopyalanamadı — linki elle kopyalayın');
+    };
+  });
+  el.querySelectorAll('[data-gdel]').forEach(b => {
+    b.onclick = () => genelLinkSil(b.dataset.gdel);
+  });
+}
+
+async function genelLinkSil(kod) {
+  const l = (genelLinkler || []).find(x => String(x.kod || x.id) === kod);
+  const kisi = l ? Object.keys(l.kisiler || {}).length : 0;
+  const mesaj = kisi
+    ? `${kisi} kişi bu linke bağlı. Link silinsin mi?\n\nKişilerin kendi talepleri ve linkleri korunur; yalnızca kayıt kapısı kapanır.`
+    : 'Bu genel link silinsin mi?';
+  if (!confirm(mesaj)) return;
+  try {
+    await api.deleteGenelLink(kod);
+    toast('Genel link silindi');
+    await loadGenelLinks();
+  } catch (e) {
+    alert('Silinemedi: ' + (e && e.message ? e.message : e));
+  }
+}
+
+async function genelTalepleriYukle() {
+  try {
+    STATE.genelTalepler = await api.listKayitTalepleri();
+    STATE.genelTalepHata = '';
+  } catch (e) {
+    STATE.genelTalepler = STATE.genelTalepler || [];
+    STATE.genelTalepHata = api.firebaseHata(e);
+  }
+  const b = $('genelTalepBtn');
+  if (b) {
+    const n = (STATE.genelTalepler || []).length;
+    b.textContent = n ? `⏳ Başvurular (${n})` : '⏳ Başvurular';
+  }
+}
+
+async function openTalepModal() {
+  const root = $('modalRoot');
+  root.innerHTML = `<div class="modal-backdrop">
+    <div class="modal modal-wide" style="width:min(900px,96vw);">
+      <h3>⏳ Genel Link Başvuruları</h3>
+      <p class="hint" style="margin:0;">Onaylanan kişi, seçilen listelerde kendi sütunu ve linkiyle oluşturulur.</p>
+      <div class="row" style="margin-top:10px;">
+        <button class="btn btn-sm btn-gray" id="talepYenile">↻ Yenile</button>
+        <button class="btn btn-sm btn-green" id="talepHepsi" disabled>Tümünü onayla</button>
+        <button class="btn btn-sm btn-gray" id="talepKapat" style="margin-left:auto;">Kapat</button>
+      </div>
+      <div class="modal-table-wrap">
+        <table class="modal-table">
+          <thead><tr><th>Ad Soyad</th><th>Ünvan</th><th>Branş</th><th>Birim</th><th>Tarih</th><th>İşlem</th></tr></thead>
+          <tbody id="talepBody"><tr><td colspan="6">Yükleniyor…</td></tr></tbody>
+        </table>
+      </div>
+      <div class="small-note" id="talepNot" style="margin-top:8px;"></div>
+    </div>
+  </div>`;
+
+  let acik = true;
+  const ciz = () => {
+    if (!acik) return;
+    const body = $('talepBody');
+    if (!body) return;
+    if (STATE.genelTalepHata) {
+      body.innerHTML = `<tr><td colspan="6">Başvurular okunamadı: ${esc(STATE.genelTalepHata)}</td></tr>`;
+      return;
+    }
+    const list = STATE.genelTalepler || [];
+    body.innerHTML = list.length
+      ? list.map(t => {
+          const link = (genelLinkler || []).find(l => String(l.kod || l.id) === String(t.kod));
+          return `<tr>
+            <td>${esc(t.ad || '')}<div class="hint" style="font-size:10px;">${esc(link ? (link.ad || t.kod) : t.kod)}</div></td>
+            <td>${esc(t.unvan || '')}</td>
+            <td>${esc(t.brans || '')}</td>
+            <td>${esc(t.birim || '')}</td>
+            <td>${esc(fmtTs(t.createdAt))}</td>
+            <td style="white-space:nowrap;">
+              <button class="btn btn-sm btn-green" data-onay="${esc(t.id)}" title="Onayla ve kişiyi oluştur">✅</button>
+              <button class="btn btn-sm btn-red" data-red="${esc(t.id)}" title="Reddet">❌</button>
+            </td>
+          </tr>`;
+        }).join('')
+      : '<tr><td colspan="6" style="text-align:center;">Bekleyen başvuru yok</td></tr>';
+
+    const hepsi = $('talepHepsi');
+    if (hepsi) hepsi.disabled = !list.length;
+
+    body.querySelectorAll('[data-onay]').forEach(b => { b.onclick = () => onayla(b.dataset.onay); });
+    body.querySelectorAll('[data-red]').forEach(b => { b.onclick = () => reddet(b.dataset.red); });
+
+    const not = $('talepNot');
+    if (not) not.textContent = list.length ? `${list.length} bekleyen başvuru.` : '';
+  };
+
+  const onayla = async (id) => {
+    const t = (STATE.genelTalepler || []).find(x => x.id === id);
+    if (!t) return;
+    try {
+      const res = await api.kayitOnayla(t);
+      toast(`${res.ad} eklendi · ${res.brans || ''}`);
+      STATE.genelTalepler = (STATE.genelTalepler || []).filter(x => x.id !== id);
+      ciz();
+      await loadGenelLinks();
+      if (STATE.activeDonemId) await openDonem(STATE.activeDonemId);
+    } catch (e) {
+      alert('Onaylanamadı: ' + (e && e.message ? e.message : e));
+    }
+  };
+
+  const reddet = async (id) => {
+    if (!confirm('Bu başvuru reddedilsin mi?')) return;
+    try {
+      await api.kayitReddet(id);
+      STATE.genelTalepler = (STATE.genelTalepler || []).filter(x => x.id !== id);
+      toast('Başvuru reddedildi');
+      ciz();
+      await genelTalepleriYukle();
+    } catch (e) {
+      alert('Reddedilemedi: ' + (e && e.message ? e.message : e));
+    }
+  };
+
+  $('talepKapat').onclick = () => { acik = false; root.innerHTML = ''; };
+  $('talepYenile').onclick = async () => {
+    await genelTalepleriYukle();
+    ciz();
+  };
+  $('talepHepsi').onclick = async () => {
+    const list = (STATE.genelTalepler || []).slice();
+    if (!list.length) return;
+    if (!confirm(`${list.length} başvuru onaylanacak. Devam edilsin mi?`)) return;
+    let ok = 0;
+    for (const t of list) {
+      try {
+        await api.kayitOnayla(t);
+        ok++;
+        STATE.genelTalepler = (STATE.genelTalepler || []).filter(x => x.id !== t.id);
+        ciz();
+      } catch (e) { /* tek tek atla */ }
+    }
+    toast(`${ok} kişi eklendi`);
+    await loadGenelLinks();
+    if (STATE.activeDonemId) await openDonem(STATE.activeDonemId);
+  };
+
+  await genelTalepleriYukle();
+  ciz();
+}
+
+/* ---- Kişiler (bir genel linkin altındaki kişiler) ---- */
+
+async function openKisiModal(kod) {
+  const root = $('modalRoot');
+  let link = null;
+  let acik = true;
+
+  root.innerHTML = `<div class="modal-backdrop">
+    <div class="modal modal-wide" style="width:min(960px,96vw);">
+      <h3>👥 Kişiler</h3>
+      <div class="hint" id="kisiBaslik" style="margin:0 0 8px;"></div>
+      <div class="row">
+        <input type="text" id="kisiAra" placeholder="🔍 ad / ünvan / branş / birim" style="flex:1;min-width:180px;">
+        <button class="btn btn-sm btn-gray" id="kisiKapat">Kapat</button>
+      </div>
+      <div class="modal-table-wrap">
+        <table class="modal-table">
+          <thead><tr><th>Ad Soyad</th><th>Ünvan</th><th>Branş</th><th>Birim</th><th>Durum</th><th>İşlem</th></tr></thead>
+          <tbody id="kisiBody"><tr><td colspan="6">Yükleniyor…</td></tr></tbody>
+        </table>
+      </div>
+      <div class="small-note" style="margin-top:8px;">Pasifleştirilen kişi portalda görünmez; geçmiş talepleri korunur.</div>
+    </div>
+  </div>`;
+
+  const ciz = () => {
+    if (!acik || !link) return;
+    const body = $('kisiBody');
+    if (!body) return;
+    const q = aramaNormal($('kisiAra').value);
+    const map = link.kisiler || {};
+    const list = Object.keys(map)
+      .map(id => ({ id, ...(map[id] || {}) }))
+      .filter(k => !q || aramaNormal(`${k.ad} ${k.unvan} ${k.brans} ${k.birim}`).includes(q))
+      .sort((a, b) => TR_COLLATOR.compare(String(a.ad || ''), String(b.ad || '')));
+
+    $('kisiBaslik').textContent = `${link.ad || kod} · ${Object.keys(map).length} kişi` +
+      (link.birim ? ` · ${link.birim}` : '');
+
+    body.innerHTML = list.length
+      ? list.map(k => `<tr>
+          <td style="${k.aktif === false ? 'opacity:.55;' : ''}">${esc(k.ad || '')}</td>
+          <td>${esc(k.unvan || '')}</td>
+          <td>${esc(k.brans || '')}</td>
+          <td>${esc(k.birim || '')}</td>
+          <td>${k.aktif === false ? '<span style="color:#b91c1c;">pasif</span>' : 'aktif'}</td>
+          <td style="white-space:nowrap;">
+            <button class="btn btn-sm btn-gray" data-kcopy="${esc(k.id)}" title="Kişinin linkini kopyala">📋</button>
+            <button class="btn btn-sm btn-gray" data-kedit="${esc(k.id)}" title="Düzenle">✏️</button>
+            <button class="btn btn-sm btn-gray" data-kdurum="${esc(k.id)}" title="${k.aktif === false ? 'Etkinleştir' : 'Pasifleştir'}">${k.aktif === false ? '▶' : '⏸'}</button>
+            <button class="btn btn-sm btn-red" data-kdel="${esc(k.id)}" title="Sil">🗑</button>
+          </td>
+        </tr>`).join('')
+      : '<tr><td colspan="6" style="text-align:center;">Kişi yok</td></tr>';
+
+    body.querySelectorAll('[data-kcopy]').forEach(b => {
+      b.onclick = async () => {
+        const k = map[b.dataset.kcopy];
+        if (!k || !k.token) return toast('Link tanımsız');
+        const url = serviceUrl(k.token);
+        const ok = await copyText(url);
+        toast(ok ? 'Kişi linki kopyalandı' : 'Kopyalanamadı');
+      };
+    });
+    body.querySelectorAll('[data-kedit]').forEach(b => { b.onclick = () => kisiDuzenle(b.dataset.kedit); });
+    body.querySelectorAll('[data-kdurum]').forEach(b => {
+      b.onclick = async () => {
+        const k = map[b.dataset.kdurum];
+        if (!k) return;
+        try {
+          await api.kisiDurumDegistir(kod, k.id || b.dataset.kdurum, k.aktif === false);
+          link = await api.getGenelLink(kod);
+          toast(k.aktif === false ? 'Kişi etkinleştirildi' : 'Kişi pasifleştirildi');
+          ciz();
+          await loadGenelLinks();
+        } catch (e) {
+          alert('Değiştirilemedi: ' + (e && e.message ? e.message : e));
+        }
+      };
+    });
+    body.querySelectorAll('[data-kdel]').forEach(b => {
+      b.onclick = async () => {
+        const k = map[b.dataset.kdel];
+        if (!k) return;
+        if (!confirm(`${k.ad || 'Kişi'} silinsin mi?\n\nKişinin talepleri de silinir. Pasifleştirmek isterseniz ⏸ kullanın.`)) return;
+        try {
+          await api.kisiSil(kod, b.dataset.kdel);
+          link = await api.getGenelLink(kod);
+          toast('Kişi silindi');
+          ciz();
+          await loadGenelLinks();
+          if (STATE.activeDonemId) await openDonem(STATE.activeDonemId);
+        } catch (e) {
+          alert('Silinemedi: ' + (e && e.message ? e.message : e));
+        }
+      };
+    });
+  };
+
+  const kisiDuzenle = async (id) => {
+    const map = (link && link.kisiler) || {};
+    const k = map[id];
+    if (!k) return;
+    acik = false;
+    const duzenRoot = $('modalRoot');
+    duzenRoot.innerHTML = `<div class="modal-backdrop">
+      <div class="modal" style="width:min(520px,96vw);">
+        <h3>✏️ Kişi Düzenle</h3>
+        <label>Ünvan</label><input type="text" id="duUnvan" value="${esc(k.unvan || '')}">
+        <label style="margin-top:8px;">Ad Soyad</label><input type="text" id="duAd" value="${esc(k.ad || '')}">
+        <label style="margin-top:8px;">Branş</label><input type="text" id="duBrans" value="${esc(k.brans || '')}">
+        <label style="margin-top:8px;">Birim</label><input type="text" id="duBirim" value="${esc(k.birim || '')}">
+        <div class="actions">
+          <button class="btn btn-gray" id="duIptal">İptal</button>
+          <button class="btn" id="duKaydet">Kaydet</button>
+        </div>
+      </div>
+    </div>`;
+    $('duIptal').onclick = () => { duzenRoot.innerHTML = ''; openKisiModal(kod); };
+    $('duKaydet').onclick = async () => {
+      const patch = {
+        unvan: $('duUnvan').value,
+        ad: $('duAd').value,
+        brans: $('duBrans').value,
+        birim: $('duBirim').value,
+        tip: String(k.tip || 'diger')
+      };
+      if (!String(patch.ad || '').trim()) return toast('Ad soyad boş olamaz');
+      try {
+        await api.kisiGuncelle(kod, id, patch);
+        link = await api.getGenelLink(kod);
+        duzenRoot.innerHTML = '';
+        toast('Kişi güncellendi');
+        await loadGenelLinks();
+        if (STATE.activeDonemId) await openDonem(STATE.activeDonemId);
+        openKisiModal(kod);
+      } catch (e) {
+        alert('Kaydedilemedi: ' + (e && e.message ? e.message : e));
+      }
+    };
+  };
+
+  $('kisiKapat').onclick = () => { acik = false; root.innerHTML = ''; };
+  $('kisiAra').oninput = ciz;
+
+  try {
+    link = await api.getGenelLink(kod);
+    if (!link) { root.innerHTML = ''; return toast('Genel link bulunamadı'); }
+    ciz();
+  } catch (e) {
+    root.innerHTML = '';
+    alert('Kişiler okunamadı: ' + (e && e.message ? e.message : e));
+  }
+}
+
+$('genelEkleBtn').onclick = async () => {
+  const ad = String($('genelAd').value || '').trim();
+  const birim = String($('genelBirim').value || '').trim();
+  const donemler = Array.from(document.querySelectorAll('#genelDonemPicker input[type="checkbox"]'))
+    .filter(x => x.checked).map(x => x.value);
+  if (!ad) return toast('Link adı yazın');
+  if (!donemler.length) return toast('En az bir liste işaretleyin');
+
+  const btn = $('genelEkleBtn');
+  btn.disabled = true;
+  try {
+    const res = await api.createGenelLink({ ad, birim, donemler });
+    $('genelAd').value = '';
+    $('genelBirim').value = '';
+    await loadGenelLinks();
+    const ok = await copyText(genelUrl(res.kod));
+    toast(ok ? 'Link oluşturuldu ve kopyalandı' : 'Link oluşturuldu');
+  } catch (e) {
+    alert('Genel link oluşturulamadı: ' + (e && e.message ? e.message : e));
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+$('genelTalepBtn').onclick = () => openTalepModal().catch(e => alert('Başvurular açılamadı: ' + (e && e.message ? e.message : e)));
 
 function renderDonemList() {
   const el = $('donemList');
@@ -448,14 +864,18 @@ function serviceUrl(token) {
 
 function renderServices() {
   const el = $('svcList');
-  $('svcCountBadge').textContent = (STATE.donem && STATE.donem.services) ? STATE.donem.services.length : 0;
+  const ayrik = api.kisileriAyir(STATE.donem && STATE.donem.services);
+  const servisler = ayrik.servisler;
+  const kisiSayisi = ayrik.kisiler.length;
+  $('svcCountBadge').textContent = servisler.length;
 
-  if (!STATE.donem || !STATE.donem.services.length) {
-    el.innerHTML = '<div class="hint">Henüz servis yok.</div>';
+  if (!servisler.length) {
+    el.innerHTML = '<div class="hint">Henüz servis yok.</div>' +
+      (kisiSayisi ? `<div class="small-note" style="margin-top:6px;">👥 ${kisiSayisi} kişi genel linkten eklendi — Kişiler 4. bölümden yönetilir.</div>` : '');
     return;
   }
 
-  el.innerHTML = STATE.donem.services.map(s => {
+  el.innerHTML = servisler.map(s => {
     const url = serviceUrl(s.token);
     const nm = String(s.name || '').trim();
     const listeler = (Array.isArray(s.listeler) && s.listeler.length) ? s.listeler : [STATE.activeDonemId];
@@ -501,6 +921,11 @@ function renderServices() {
     nm.title = 'Linki görmek için tıkla';
     nm.onclick = () => item.classList.toggle('expanded');
   });
+
+  if (kisiSayisi) {
+    el.insertAdjacentHTML('beforeend',
+      `<div class="small-note" style="margin-top:6px;">👥 ${kisiSayisi} kişi genel linkten eklendi — 4. bölümden yönetilir.</div>`);
+  }
 }
 
 async function servisAdiDuzenle(serviceId) {
@@ -706,7 +1131,10 @@ function thSort(key, label, extra) {
 function svcTh(s) {
   const key = 'svc:' + s.id;
   const nm = String(s.name || '').trim() || '(adsız)';
-  return `<th class="sortable" data-sort="${esc(key)}" title="${esc(nm)}" style="text-align:center;">${esc(nm)} <span class="sort-ind">${sortIndicator(key)}</span></th>`;
+  const ipucu = s.tip === 'kisi'
+    ? [nm, s.kisi && s.kisi.brans, s.kisi && s.kisi.birim].filter(Boolean).join(' · ')
+    : nm;
+  return `<th class="sortable" data-sort="${esc(key)}" title="${esc(ipucu)}" style="text-align:center;">${s.tip === 'kisi' ? '👤 ' : ''}${esc(nm)} <span class="sort-ind">${sortIndicator(key)}</span></th>`;
 }
 
 // Sütun genişlikleri: TOPLAM sabit ve sağda kalır, servis sütunları daralır,
@@ -769,10 +1197,16 @@ window.addEventListener('resize', () => {
 // doğrudan ISO metninden biçimlendirir (ölçülen fark: ~800 ms).
 function tsKisa(v) {
   const s = String(v || '');
-  if (s.length >= 16 && s[4] === '-' && s[10] === 'T') {
-    return `${s.slice(8, 10)}.${s.slice(5, 7)}.${s.slice(0, 4)} ${s.slice(11, 16)}`;
+  if (!(s.length >= 16 && s[4] === '-' && s[10] === 'T')) return s;
+  // Sunucu saatleri UTC (…Z) gelir; tabloda yerel saat gösterilir.
+  if (s.endsWith('Z') || /[+-]\d{2}:?\d{2}$/.test(s)) {
+    const d = new Date(s);
+    if (!isNaN(d.getTime())) {
+      const yerel = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString();
+      return `${yerel.slice(8, 10)}.${yerel.slice(5, 7)}.${yerel.slice(0, 4)} ${yerel.slice(11, 16)}`;
+    }
   }
-  return s;
+  return `${s.slice(8, 10)}.${s.slice(5, 7)}.${s.slice(0, 4)} ${s.slice(11, 16)}`;
 }
 
 function toplamSatiriHTML(svcCols, totals, grand) {

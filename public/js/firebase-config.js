@@ -21,15 +21,15 @@ export function isFirebaseConfigured() {
 export const APP_TITLE = 'A Grubu Tıbbi Sarf Malzeme İstek Sistemi';
 
 // Servis portalı linklerinin adresi.
-// Cloudflare Pages'te yayınlanan site:  https://dmo-sarf-istek.pages.dev
-// (Eski Netlify adresi: https://dmo-sarf-istek.netlify.app)
+// Yayınlanan site (Render):  https://dmo-sarf-istek.onrender.com
 //
-// Cloudflare Pages ".html" hedefli yeniden yazımları 308'e çevirip token'ı düşürdüğü
-// için varsayılan olarak sorgu biçimi kullanılır; bu adres her sunucuda çalışır.
-//   https://dmo-sarf-istek.pages.dev/service?token=<token>
+// Linkler her zaman bu sabit adrese göre üretilir; panel localhost'tan veya
+// önizleme adresinden açılsa bile paylaşılan link canlı siteyi gösterir.
+//   https://dmo-sarf-istek.onrender.com/service.html?token=<token>
 //
-// Daha kısa "/s/<token>" biçimini istiyorsanız functions/s/[[token]].js fonksiyonunu
-// dağıtıp burayı şöyle değiştirin: 'https://dmo-sarf-istek.pages.dev/s/{token}'
+// Genel (personel) link adresi de bu değerden türetilir:
+//   https://dmo-sarf-istek.onrender.com/genel?kod=<kod>
 //
-// Boş bırakılırsa: <sayfanın açıldığı adres>/s/<token>
+// "/s/<token>" kısa biçimi yalnızca Cloudflare kullanılıyorsa mümkündür
+// (functions/s/[[token]].js). Render'da sorgu biçimini kullanın.
 export const PORTAL_BASE_URL = 'https://dmo-sarf-istek.onrender.com/service.html?token={token}';

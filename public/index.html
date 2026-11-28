@@ -115,7 +115,30 @@
 
       <section class="card">
         <div class="card-h">
-          <h2>4 · Şartnameler</h2>
+          <h2>4 · Genel Link (Kişi)</h2>
+          <span class="badge" id="genelCountBadge">0</span>
+        </div>
+        <div class="row">
+          <input type="text" id="genelAd" placeholder="Link adı (ör. Ameliyathane Personel)" style="flex:1; min-width:0;">
+        </div>
+        <div class="row" style="margin-top:6px;">
+          <input type="text" id="genelBirim" placeholder="Birim (ops. Ameliyathane)" style="flex:1; min-width:0;">
+        </div>
+        <div class="svc-donemler" id="genelDonemPicker"></div>
+        <div class="row" style="margin-top:6px;">
+          <button class="btn btn-sm" id="genelEkleBtn">➕ Oluştur</button>
+          <button class="btn btn-sm btn-orange" id="genelTalepBtn" title="Bekleyen başvurular">⏳ Başvurular</button>
+        </div>
+        <div id="genelList"></div>
+        <div class="small-note" style="margin-top:8px;">
+          Tek link paylaşın; personel adını seçerek <b>kendi talebini</b> girer.
+          Listede yoksa kayıt formu size <b>onaya</b> düşer.
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-h">
+          <h2>5 · Şartnameler</h2>
           <span class="badge" id="sartCountBadge">0</span>
         </div>
         <div id="sartDrop" class="drop-zone">

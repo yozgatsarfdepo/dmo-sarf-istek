@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Personel Girişi — A Grubu Sarf İstek</title>
+<link rel="stylesheet" href="/css/genel.css">
+</head>
+<body>
+
+<div class="wrap">
+
+  <!-- Yükleniyor -->
+  <section class="panel" id="loadingPanel">
+    <div class="hint">Yükleniyor…</div>
+  </section>
+
+  <!-- Hata / geçersiz link -->
+  <section class="panel hidden" id="errorPanel">
+    <h1>🔗 Bağlantı kullanılamıyor</h1>
+    <p class="hint" id="errorText"></p>
+    <p class="hint">Yöneticinizden güncel bağlantıyı isteyin.</p>
+  </section>
+
+  <!-- Kimlik seçimi -->
+  <section class="panel hidden" id="secPanel">
+    <div class="head">
+      <h1 id="linkAd">—</h1>
+      <div class="meta" id="linkMeta"></div>
+    </div>
+
+    <div class="son-chip hidden" id="sonChip"></div>
+
+    <label for="kisiAra" class="lbl">Adınızı yazın veya listeden seçin</label>
+    <input type="text" id="kisiAra" class="search" placeholder="🔍 ad soyad / branş / birim" autocomplete="off">
+
+    <div class="list" id="kisiList"></div>
+    <div class="empty hidden" id="kisiYok">Aramanızla eşleşen kişi yok.</div>
+
+    <div class="foot">
+      <span class="hint">Listede yok musunuz?</span>
+      <button class="btn btn-gray" id="kayitBtn" type="button">➕ Kayıt ol</button>
+    </div>
+  </section>
+
+  <!-- Kayıt formu -->
+  <section class="panel hidden" id="formPanel">
+    <div class="head">
+      <h1>➕ Kayıt</h1>
+      <div class="meta" id="formMeta"></div>
+    </div>
+
+    <label class="lbl">Kimsiniz?</label>
+    <div class="seg">
+      <label class="seg-i"><input type="radio" name="tip" value="dr" checked><span>Doktor</span></label>
+      <label class="seg-i"><input type="radio" name="tip" value="diger"><span>Diğer sağlık personeli</span></label>
+    </div>
+
+    <label for="unvan" class="lbl">Ünvan</label>
+    <select id="unvan"></select>
+
+    <label for="brans" class="lbl">Branş / Klinik</label>
+    <select id="brans"></select>
+    <input type="text" id="bransDiger" class="hidden" placeholder="Branşınızı yazın">
+
+    <label for="ad" class="lbl">Ad Soyad</label>
+    <input type="text" id="ad" maxlength="80" placeholder="ör. Mehmet Ekici" autocomplete="off">
+
+    <label for="birim" class="lbl">Birim / Servis <span class="opt">(opsiyonel)</span></label>
+    <input type="text" id="birim" maxlength="60" placeholder="ör. Ameliyathane">
+
+    <p class="hint" id="formMsg"></p>
+
+    <div class="foot foot-end">
+      <button class="btn btn-gray" id="formIptal" type="button">Vazgeç</button>
+      <button class="btn" id="formGonder" type="button">Gönder</button>
+    </div>
+    <p class="note">Gönderdiğiniz bilgiler yönetici onayına düşer. Onaylandığında bu bağlantıdan adınızı seçerek giriş yapabilirsiniz.</p>
+  </section>
+
+  <!-- Başvuru alındı -->
+  <section class="panel hidden" id="okPanel">
+    <div class="ok-ico">✅</div>
+    <h1>Başvurunuz alındı</h1>
+    <p class="hint" id="okText"></p>
+    <button class="btn btn-gray" id="okKapat" type="button">Listeye dön</button>
+  </section>
+
+</div>
+
+<div id="modalRoot"></div>
+<div id="toast"></div>
+<script type="module" src="/js/genel.js"></script>
+</body>
+</html>

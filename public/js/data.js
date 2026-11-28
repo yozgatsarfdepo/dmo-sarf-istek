@@ -19,8 +19,8 @@
 // ============================================================
 
 import {
-  collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
-  query, orderBy, limit, writeBatch, onSnapshot, deleteField
+  collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc,
+  query, where, orderBy, limit, writeBatch, onSnapshot, deleteField
 } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js';
 import { db, auth } from './fb.js';
 import { nowIso, randomToken, newId, aramaNormal } from './util.js';
@@ -37,6 +37,16 @@ const servislerCol = id => collection(db, 'donemler', String(id).trim(), 'servis
 const publicRef = token => doc(db, 'publicData', String(token || '').trim().toLowerCase());
 const sartIndeksRef = () => doc(db, 'sartnameIndeksi', 'ozet');
 const stokHafizaRef = () => doc(db, 'stokHafiza', 'ozet');
+const genelLinkRef = kod => doc(db, 'genelLinkler', String(kod || '').trim());
+const kayitTalepCol = () => collection(db, 'kayitTalepleri');
+const kayitTalepRef = id => doc(db, 'kayitTalepleri', String(id || ''));
+
+// Kişi kaydının görünen adı: "Uzm. Dr. Mehmet Ekici"
+export function kisiAd(rec) {
+  const unvan = String((rec && rec.unvan) || '').trim();
+  const ad = String((rec && rec.ad) || '').trim();
+  return (unvan ? unvan + ' ' : '') + ad;
+}
 
 function malzemeNesnesi(m) {
   const tanim = m.tanim || '';
@@ -88,7 +98,8 @@ export function firebaseHata(err) {
   }
   if (code.includes('permission-denied') || /insufficient permissions/i.test(msg)) {
     return 'Yetki hatası (permission-denied). Projede yayınlanan Firestore kuralları ' +
-           'bu koleksiyona izin vermiyor (sartnameler / listeler / sartnameIndeksi / gunluk / stokHafiza).\n' +
+           'bu koleksiyona izin vermiyor (sartnameler / listeler / sartnameIndeksi / gunluk / ' +
+           'stokHafiza / genelLinkler / kayitTalepleri).\n' +
            'Çözüm: Firebase Console → Firestore → Kurallar → firestore.rules içeriğini yapıştır → Yayınla.\n' +
            '(veya terminalde: npm run deploy:rules)';
   }
@@ -778,6 +789,266 @@ export async function deleteService(donemId, serviceId) {
   await updateDoc(donemRef(id), { serviceCount: await countServices(id) });
   logEkle('Servis', 'Silindi', (snap.exists() && snap.data().name) || serviceId, `Liste: ${id}`);
   return { success: true };
+}
+
+/* ---------------- Genel kayıt linki (kişi bazlı giriş) ---------------- */
+// Tek link paylaşılır; kişi ilk girişte kendini tanımlar ve kendi talebini girer.
+// Kişi, sistemde normal bir "servis" olarak temsil edilir (tip: 'kisi'),
+// böylece istek/matris/yazdırma akışı değişmeden çalışır.
+
+export async function createGenelLink(opts = {}) {
+  const ad = String(opts.ad || '').trim();
+  if (!ad) throw new Error('Link adı boş olamaz');
+  const donemler = (Array.isArray(opts.donemler) ? opts.donemler : [])
+    .map(v => String(v).trim()).filter(Boolean);
+  if (!donemler.length) throw new Error('En az bir liste seçin');
+
+  const kod = randomToken(20);
+  const donemVerisi = await Promise.all(donemler.map(id => getDonem(id)));
+  const branslar = Array.from(new Set(
+    donemVerisi.filter(Boolean).flatMap(d => (Array.isArray(d.branslar) ? d.branslar : []))
+  )).sort((a, b) => a.localeCompare(b, 'tr'));
+
+  await setDoc(genelLinkRef(kod), {
+    kod,
+    ad,
+    birim: String(opts.birim || '').trim(),
+    onayGerekli: opts.onayGerekli !== false,
+    aktif: true,
+    donemler,
+    branslar,
+    kisiler: {},
+    createdAt: nowIso()
+  });
+  logEkle('Genel link', 'Oluşturuldu', ad, `${kod} · ${donemler.length} liste`);
+  return { kod, ad };
+}
+
+export async function listGenelLinkler() {
+  const snap = await getDocs(collection(db, 'genelLinkler'));
+  return snap.docs
+    .map(d => ({ id: d.id, ...(d.data() || {}) }))
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+}
+
+export async function getGenelLink(kod) {
+  const k = String(kod || '').trim();
+  if (!k) return null;
+  const snap = await getDoc(genelLinkRef(k));
+  return snap.exists() ? { id: snap.id, ...(snap.data() || {}) } : null;
+}
+
+export async function updateGenelLink(kod, patch = {}) {
+  const data = {};
+  if (patch.ad !== undefined) data.ad = String(patch.ad).trim();
+  if (patch.birim !== undefined) data.birim = String(patch.birim).trim();
+  if (patch.aktif !== undefined) data.aktif = !!patch.aktif;
+  if (patch.onayGerekli !== undefined) data.onayGerekli = !!patch.onayGerekli;
+  if (patch.donemler !== undefined) data.donemler = (patch.donemler || []).map(String);
+  if (!Object.keys(data).length) return { success: true };
+  await updateDoc(genelLinkRef(kod), data);
+  return { success: true };
+}
+
+export async function deleteGenelLink(kod) {
+  await deleteDoc(genelLinkRef(kod));
+  logEkle('Genel link', 'Silindi', kod, 'Kişi bağlantıları kaldı');
+  return { success: true };
+}
+
+// Portal: başvuru formu. Kimlik doğrulaması yoktur; yönetici onayı gerekir.
+export async function submitKayitTalebi(talep = {}) {
+  const kod = String(talep.kod || '').trim();
+  const ad = String(talep.ad || '').trim();
+  if (!kod) throw new Error('Link kodu eksik');
+  if (ad.length < 3) throw new Error('Ad soyad en az 3 karakter olmalı');
+  if (ad.length > 80) throw new Error('Ad soyad çok uzun');
+
+  const rec = {
+    kod,
+    ad,
+    unvan: String(talep.unvan || '').trim(),
+    tip: talep.tip === 'dr' ? 'dr' : 'diger',
+    brans: String(talep.brans || '').trim(),
+    birim: String(talep.birim || '').trim(),
+    durum: 'bekliyor',
+    createdAt: nowIso()
+  };
+  const ref = await addDoc(kayitTalepCol(), rec);
+  return { id: ref.id, ...rec };
+}
+
+export async function listKayitTalepleri() {
+  const snap = await getDocs(query(kayitTalepCol(), where('durum', '==', 'bekliyor')));
+  return snap.docs
+    .map(d => ({ id: d.id, ...(d.data() || {}) }))
+    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+}
+
+export async function kayitReddet(talepId) {
+  const id = String(talepId || '').trim();
+  if (!id) throw new Error('Başvuru kimliği eksik');
+  await deleteDoc(kayitTalepRef(id));
+  return { success: true };
+}
+
+// Başvuruyu onaylar: kişiyi normal bir servis kaydı + kendi linki olarak oluşturur.
+export async function kayitOnayla(talep) {
+  const gelen = typeof talep === 'string' ? { id: talep } : (talep || {});
+  const talepId = String(gelen.id || '').trim();
+  let data = gelen;
+  if (talepId && !gelen.kod) {
+    const snap = await getDoc(kayitTalepRef(talepId));
+    if (!snap.exists()) throw new Error('Başvuru bulunamadı');
+    data = { id: talepId, ...(snap.data() || {}) };
+  }
+
+  const kod = String(data.kod || '').trim();
+  const link = await getGenelLink(kod);
+  if (!link) throw new Error('Genel link bulunamadı');
+  if (link.aktif === false) throw new Error('Genel link kapalı');
+
+  const ad = kisiAd(data);
+  if (!ad.trim()) throw new Error('Ad soyad eksik');
+  const token = randomToken(24);
+  const serviceId = newId();
+  const now = nowIso();
+  const kisi = {
+    unvan: String(data.unvan || '').trim(),
+    brans: String(data.brans || '').trim(),
+    birim: String(data.birim || link.birim || '').trim(),
+    tip: data.tip === 'dr' ? 'dr' : 'diger'
+  };
+  const donemler = Array.isArray(link.donemler) ? link.donemler.map(String) : [];
+  // Aynı kişi aynı branşta zaten varsa mükerrer kayıt açma.
+  const mevcut = Object.values(link.kisiler || {}).find(k =>
+    k && k.aktif !== false && aramaNormal(k.ad || '') === aramaNormal(ad) &&
+    aramaNormal(k.brans || '') === aramaNormal(kisi.brans)
+  );
+  if (mevcut) throw new Error('Bu ad ve branşta bir kişi zaten var: ' + (mevcut.ad || ''));
+
+  const uyeler = {};
+  for (const donemId of donemler) {
+    const donem = await getDonem(donemId);
+    if (!donem) continue;
+    await setDoc(doc(db, 'donemler', donemId, 'servisler', serviceId), {
+      id: serviceId,
+      name: ad,
+      token,
+      listeler: donemler,
+      createdAt: now,
+      tip: 'kisi',
+      kisi,
+      genelKod: kod
+    });
+    uyeler[donemId] = {
+      serviceId,
+      ad: donem.ad || '',
+      aySure: Number(donem.aySure) || 0,
+      branslar: Array.isArray(donem.branslar) ? donem.branslar : [],
+      malzemeUpdatedAt: String(donem.malzemeUpdatedAt || donem.updatedAt || '')
+    };
+  }
+
+  const ilk = Object.keys(uyeler)[0];
+  if (!ilk) throw new Error('Bu link hiçbir listeye bağlı değil');
+
+  await setDoc(publicRef(token), {
+    donemId: ilk,
+    donemAd: uyeler[ilk].ad,
+    aySure: uyeler[ilk].aySure,
+    serviceId,
+    name: ad,
+    branslar: uyeler[ilk].branslar,
+    tip: 'kisi',
+    kisi,
+    genelKod: kod,
+    malzemeUpdatedAt: uyeler[ilk].malzemeUpdatedAt,
+    uyeler,
+    istekler: { [ilk]: {} },
+    createdAt: now
+  });
+
+  await updateDoc(genelLinkRef(kod), {
+    [`kisiler.${serviceId}`]: { ad, ...kisi, token, aktif: true, createdAt: now }
+  });
+
+  if (talepId) { try { await deleteDoc(kayitTalepRef(talepId)); } catch (e) { /* yoksay */ } }
+  for (const donemId of Object.keys(uyeler)) {
+    try { await updateDoc(donemRef(donemId), { serviceCount: await countServices(donemId) }); } catch (e) { /* yoksay */ }
+  }
+
+  logEkle('Genel link', 'Başvuru onaylandı', ad, `${kod} · ${kisi.brans || '—'} · ${kisi.birim || '—'}`);
+  return { success: true, serviceId, token, ad, brans: kisi.brans, birim: kisi.birim, uyeler };
+}
+
+export async function kisiDurumDegistir(kod, serviceId, aktif) {
+  const link = await getGenelLink(kod);
+  const kayit = link && link.kisiler ? link.kisiler[serviceId] : null;
+  if (!link || !kayit) throw new Error('Kişi bulunamadı');
+
+  for (const donemId of (link.donemler || [])) {
+    try {
+      await updateDoc(doc(db, 'donemler', String(donemId), 'servisler', String(serviceId)), { aktif: !!aktif });
+    } catch (e) { /* yoksay */ }
+  }
+  await updateDoc(genelLinkRef(kod), { [`kisiler.${serviceId}.aktif`]: !!aktif });
+  logEkle('Genel link', aktif ? 'Kişi etkinleştirildi' : 'Kişi pasifleştirildi', kayit.ad || serviceId, kod);
+  return { success: true };
+}
+
+export async function kisiGuncelle(kod, serviceId, patch = {}) {
+  const link = await getGenelLink(kod);
+  const kayit = link && link.kisiler ? link.kisiler[serviceId] : null;
+  if (!link || !kayit) throw new Error('Kişi bulunamadı');
+
+  const kisi = {
+    unvan: patch.unvan !== undefined ? String(patch.unvan).trim() : (kayit.unvan || ''),
+    brans: patch.brans !== undefined ? String(patch.brans).trim() : (kayit.brans || ''),
+    birim: patch.birim !== undefined ? String(patch.birim).trim() : (kayit.birim || ''),
+    tip: (patch.tip !== undefined ? patch.tip : kayit.tip) === 'dr' ? 'dr' : 'diger'
+  };
+  const ad = kisiAd({ ...kisi, ad: patch.ad !== undefined ? patch.ad : kayit.ad });
+  if (!ad.trim()) throw new Error('Ad soyad boş olamaz');
+
+  for (const donemId of (link.donemler || [])) {
+    try {
+      await updateDoc(doc(db, 'donemler', String(donemId), 'servisler', String(serviceId)), { name: ad, kisi });
+    } catch (e) { /* yoksay */ }
+  }
+  if (kayit.token) {
+    try { await updateDoc(publicRef(kayit.token), { name: ad, kisi }); } catch (e) { /* yoksay */ }
+  }
+  await updateDoc(genelLinkRef(kod), {
+    [`kisiler.${serviceId}`]: { ...kayit, ...kisi, ad, token: kayit.token || '' }
+  });
+  logEkle('Genel link', 'Kişi düzenlendi', ad, `${kisi.brans || '—'} · ${kisi.birim || '—'}`);
+  return { success: true, ad, kisi };
+}
+
+export async function kisiSil(kod, serviceId) {
+  const link = await getGenelLink(kod);
+  if (!link) throw new Error('Genel link bulunamadı');
+  const kayit = (link.kisiler && link.kisiler[serviceId]) || null;
+
+  for (const donemId of (link.donemler || [])) {
+    try { await deleteService(String(donemId), String(serviceId)); } catch (e) { /* yoksay */ }
+  }
+  if (kayit && kayit.token) {
+    try { await deleteDoc(publicRef(kayit.token)); } catch (e) { /* yoksay */ }
+  }
+  await updateDoc(genelLinkRef(kod), { [`kisiler.${serviceId}`]: deleteField() });
+  logEkle('Genel link', 'Kişi silindi', (kayit && kayit.ad) || serviceId, kod);
+  return { success: true };
+}
+
+// Servis listesini kişi / servis olarak ayırır (panel görünümü için).
+export function kisileriAyir(services) {
+  const list = Array.isArray(services) ? services : [];
+  return {
+    servisler: list.filter(s => s.tip !== 'kisi'),
+    kisiler: list.filter(s => s.tip === 'kisi')
+  };
 }
 
 /* ---------------- Talepler ---------------- */

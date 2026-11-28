@@ -72,6 +72,33 @@ service cloud.firestore {
       allow read, write: if isAdmin();
     }
 
+    // ---------------- Genel kayıt linki (kişi bazlı giriş) ----------------
+    // Tek link paylaşılır; kişi kendini tanımlar, yönetici onaylar.
+    match /genelLinkler/{kod} {
+      allow get: if true;          // portal kodu doğrular ve kişi listesini okur
+      allow list, write: if isAdmin();
+    }
+
+    // Portalın yetkisiz tek yazma yolu: başvuru formu.
+    match /kayitTalepleri/{talep} {
+      allow create: if request.resource.data.keys().hasOnly(
+                        ['kod', 'ad', 'unvan', 'tip', 'brans', 'birim', 'durum', 'createdAt'])
+          && request.resource.data.durum == 'bekliyor'
+          && request.resource.data.tip in ['dr', 'diger']
+          && request.resource.data.ad is string
+          && request.resource.data.ad.size() >= 3
+          && request.resource.data.ad.size() <= 80
+          && request.resource.data.unvan is string
+          && request.resource.data.unvan.size() <= 40
+          && request.resource.data.brans is string
+          && request.resource.data.brans.size() <= 80
+          && request.resource.data.birim is string
+          && request.resource.data.birim.size() <= 60
+          && request.resource.data.kod is string
+          && get(/databases/$(database)/documents/genelLinkler/$(request.resource.data.kod)).data.aktif == true;
+      allow read, update, delete: if isAdmin();
+    }
+
     // ---------------- Servis portalı verisi ----------------
     // Belge kimliği servis linkindeki gizli koddur (token).
     match /publicData/{token} {

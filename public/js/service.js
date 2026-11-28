@@ -128,7 +128,11 @@ async function listeAc(donemId) {
   applyPublicData(STATE.pub, u.donemId);
 
   $('svcName').textContent = STATE.service.name || 'Servis';
-  $('donemAd').textContent = '📅 ' + (u.ad || '-') + (u.aySure ? ` · ${u.aySure} aylık ihale` : '');
+  const kisi = (STATE.pub && STATE.pub.kisi) || null;
+  $('donemAd').textContent = '📅 ' + (u.ad || '-') + (u.aySure ? ` · ${u.aySure} aylık ihale` : '') +
+    (kisi && (kisi.brans || kisi.birim)
+      ? ` · ${[kisi.brans, kisi.birim].filter(Boolean).map(String).join(' / ')}`
+      : '');
 
   $('bransSelect').innerHTML = '<option value="">Tümü</option>' +
     STATE.branslar.map(b => `<option value="${esc(b)}">${esc(b)}</option>`).join('');
@@ -418,6 +422,20 @@ function taahhutBilgi(kalem) {
   const svc = String((STATE.service && STATE.service.name) || '').trim() || 'Servisimiz';
   const sure = ay ? `${ay} aylık` : 'ihale süresi boyunca';
   const ayTxt = ay ? `${ay} ay` : 'ihale süresi';
+  const kisiMi = !!(STATE.pub && STATE.pub.tip === 'kisi');
+
+  // Kişi girişinde metin tekildir ve kişinin ünvanı/branşı kullanılır.
+  if (kisiMi) {
+    const k = (STATE.pub && STATE.pub.kisi) || {};
+    const kim = [svc, k.brans].filter(Boolean).join(' — ');
+    return {
+      ay, svc, kalem,
+      metin: `Yukarıda listelenen ${kalem} kalem malzeme, ${kim} olarak ${sure} ihtiyacım için tarafımdan ` +
+        `talep edilmiştir. Söz konusu malzemeleri ${ayTxt} boyunca kullanacağımı ve miktarların ` +
+        `gerçek ihtiyaca uygun olduğunu beyan ve taahhüt ederim.`
+    };
+  }
+
   return {
     ay, svc, kalem,
     metin: `Yukarıda listelenen ${kalem} kalem malzeme, ${svc} servisinin ${sure} ihtiyacı için tarafımızdan ` +
@@ -634,6 +652,8 @@ $('printBtn').onclick = () => {
   const sigRows = imzaSatirlari(sigN, sigPerRow);
 
   const printSvcName = String((STATE.service && STATE.service.name) || '').trim() || 'Servis';
+  const printKisi = (STATE.pub && STATE.pub.kisi) || null;
+  const printAlt = printKisi ? [printKisi.brans, printKisi.birim].filter(Boolean).join(' · ') : '';
   const t = taahhutBilgi(rows.length);
   const donemAd = (STATE.donem && STATE.donem.ad) || '';
   const kalemSatiri = `Toplam ${rows.length} kalem malzeme` + (t.ay ? ` · ${t.ay} aylık ihtiyaç` : '') +
@@ -648,7 +668,7 @@ $('printBtn').onclick = () => {
     yon: $('printYon').value,
     header: `<div class="print-header">
       <h3>T.C. SAĞLIK BAKANLIĞI — YOZGAT ŞEHİR HASTANESİ</h3>
-      <p><b>${esc(printSvcName)}</b> — A Grubu Tıbbi Sarf Malzeme İsteği</p>
+      <p><b>${esc(printSvcName)}</b>${printAlt ? ` — ${esc(printAlt)}` : ''} — A Grubu Tıbbi Sarf Malzeme İsteği</p>
       <p>${esc(donemAd)}${t.ay ? ` · ${esc(t.ay + ' aylık ihale')}` : ''} · Tarih: ${new Date().toLocaleDateString('tr-TR')}</p>
       <div class="hr"></div>
     </div>`,

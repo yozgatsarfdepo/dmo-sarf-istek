@@ -1,7 +1,7 @@
-# A Grubu Tıbbi Sarf Malzeme İstek Sistemi — Firebase + Cloudflare Pages
+# A Grubu Tıbbi Sarf Malzeme İstek Sistemi — Firebase + Render
 
-Google Apps Script + Google Sheets sürümünün (yavaş kalan) yerine geçen, **Firebase (Firestore + Auth)** üzerinde çalışan ve **Cloudflare Pages**'te statik olarak yayınlanan sürüm
-(yayın adresi: **https://dmo-sarf-istek.pages.dev**).
+Google Apps Script + Google Sheets sürümünün (yavaş kalan) yerine geçen, **Firebase (Firestore + Auth)** üzerinde çalışan ve **Render**'da statik site olarak yayınlanan sürüm
+(yayın adresi: **https://dmo-sarf-istek.onrender.com**).
 
 - Sayfalar anında açılır (statik HTML/CSS/JS, CDN üzerinden dağıtım).
 - Veriler Firestore'da tutulur; Google Sheets'in satır satır okuma yavaşlığı yoktur.
@@ -9,19 +9,22 @@ Google Apps Script + Google Sheets sürümünün (yavaş kalan) yerine geçen, *
 - Yönetici girişi Firebase Authentication (e-posta/şifre) ile korunur.
 - Şartname PDF'leri **Firestore**'da parçalı olarak saklanır (ücretli Blaze planı / Storage gerekmez).
 - Sol menü gizlenebilir; gizlenince malzeme adı sütunu genişler.
+- **Genel link** ile tek bağlantı paylaşılıp personel bazlı talep toplanabilir (bkz. *Genel link — kişi bazlı giriş*).
 
 ---
 
 ## 1. Dosya yapısı
 
 ```
-public/                     → Cloudflare Pages'in yayınlayacağı klasör
+public/                     → Yayınlanan klasör (Render'da Publish Directory)
   index.html                → Admin paneli
   service.html              → Servis portalı
-  _redirects                → kısa yollar (/admin, /servis)
-  _headers                  → güvenlik + önbellek başlıkları
+  genel.html                → Genel link (personel) girişi
+  _redirects                → (Cloudflare için) kısa yollar
+  _headers                  → (Cloudflare için) güvenlik + önbellek başlıkları
   css/admin.css
   css/service.css
+  css/genel.css
   js/firebase-config.js     → ⚠️ Firebase ayarlarınızı + PORTAL_BASE_URL'i buraya yazacaksınız
   js/fb.js                  → SDK başlatma
   js/data.js                → Firestore veri katmanı (şartnameler dahil)
@@ -29,8 +32,9 @@ public/                     → Cloudflare Pages'in yayınlayacağı klasör
   js/print.js               → sayfalı yazdırma (yinelenen başlık + n/N sayfa numarası)
   js/admin.js               → Admin paneli mantığı
   js/service.js             → Servis portalı mantığı
+  js/genel.js               → Genel link (kişi girişi / başvuru formu) mantığı
   vendor/xlsx-0.18.5.full.min.js → Excel kütüphanesi (yalnızca gerektiğinde yüklenir)
-functions/s/[[token]].js    → /s/<token> kısa linkini service.html'e yönlendirir (URL değişmez)
+functions/s/[[token]].js    → (yalnızca Cloudflare) /s/<token> kısa linki
 firestore.rules             → ⚠️ Yönetici e-postanızı buraya yazacaksınız
 firebase.json / .firebaserc → Kural dağıtımı için
 netlify.toml                → (eski) Netlify yapılandırması, arşiv
@@ -66,6 +70,76 @@ dönemin açılışı **0,4 sn**'ye iner. Silmek isterseniz taşıma tamamlandı
 - **📊 Rapor:** Servis ve branş bazında kalem/toplam özeti; en çok talep edilen 15 malzeme; Excel ve yazdırma.
 - **🔗 İD:** Stok döküm Excel'indeki `TAŞINIR KODU` + `İD` sütunlarını hafızaya alır, dönem malzemeleriyle eşleştirir ve İD listesini Excel olarak verir.
 - Günlük ve İD hafızası yöneticiye özeldir (`gunluk`, `stokHafiza` kuralları).
+
+### Genel link — kişi bazlı giriş
+
+Servis başına ayrı link üretmek yerine **tek bir genel link** paylaşılabilir:
+
+1. Panelde **4 · Genel Link** bölümünden link oluşturun (ad + opsiyonel birim + listeler).
+   Oluştururken link otomatik kopyalanır.
+2. Personel `genel?kod=<kod>` adresini açar, **adını listeden seçer** ve kendi
+   talebini girer. Kişi, sistemde normal bir servis kaydı gibi temsil edilir
+   (`tip: 'kisi'`), bu yüzden istek/matris/Excel/yazdırma akışı aynı çalışır.
+3. Listede olmayan kişi **Kayıt ol** formunu doldurur (Doktor / Diğer personel, ünvan,
+   branş, ad soyad, birim). Başvuru **⏳ Başvurular** kuyruğuna düşer.
+4. Yönetici onayladığında kişi + kendi linki otomatik oluşturulur ve seçilen listelere eklenir.
+5. **👥 Kişiler** düğmesiyle kişileri arayın, düzenleyin, pasifleştirin, linkini kopyalayın veya silin.
+
+**Veri modeli**
+
+```
+genelLinkler/{kod}          → ad, birim, aktif, onayGerekli, donemler[], branslar[],
+                              kisiler: { <serviceId>: { ad, unvan, brans, birim, tip, token, aktif } }
+kayitTalepleri/{talepId}    → kod, ad, unvan, tip, brans, birim, durum, createdAt
+donemler/{d}/servisler/{id} → mevcut kayıt + tip:'kisi', kisi:{...}, genelKod
+publicData/{token}          → mevcut kayıt + tip:'kisi', kisi:{...}, genelKod
+```
+
+**Notlar**
+
+- Kişi linki, o kişinin gizli anahtarıdır; genel link ise yalnızca **kayıt kapısıdır**.
+- Ortak bilgisayarlarda otomatik giriş yapılmaz: seçimden sonra "Bu siz misiniz?" onayı istenir.
+- Kişi girişinde taahhüt metni **tekil** yazılır ("tarafımdan … taahhüt ederim").
+- Aynı ad + branş ile ikinci kayıt engellenir; mükerrer kayıt için listeden seçim önerilir.
+- Kişi sayısı arttıkça matris sütunları çoğalır; kalabalık kullanımda kişileri
+  birim/branş altında toplayan görünüm sonraki fazda eklenecektir.
+
+#### Gerekli kurallar (yayınlanmazsa özellik çalışmaz)
+
+```js
+match /genelLinkler/{kod} {
+  allow get: if true;          // portal kodu doğrular, kişi listesini okur
+  allow list, write: if isAdmin();
+}
+
+match /kayitTalepleri/{talep} {
+  allow create: if request.resource.data.keys().hasOnly(
+                    ['kod', 'ad', 'unvan', 'tip', 'brans', 'birim', 'durum', 'createdAt'])
+      && request.resource.data.durum == 'bekliyor'
+      && request.resource.data.ad is string
+      && request.resource.data.ad.size() >= 3
+      && request.resource.data.ad.size() <= 80
+      && request.resource.data.kod is string
+      && get(/databases/$(database)/documents/genelLinkler/$(request.resource.data.kod)).data.aktif == true;
+  allow read, update, delete: if isAdmin();
+}
+```
+
+#### Geri dönüş (yedek)
+
+Bu özellik öncesi sürüm iki yerde saklanır:
+
+- Git: `v2.2-kisi-oncesi` etiketi ve `yedek/v2.2-kisi-oncesi` dalı (uzak sunucuda da var)
+- Yerel: `DMO_Ihale_Istek_YEDEK_v2.2_*.zip` (proje kökünün bir üstünde)
+
+Eski sürüme dönmek için:
+
+```powershell
+git checkout yedek/v2.2-kisi-oncesi
+git push origin HEAD:main --force   # dikkat: main'i geri alır
+```
+
+veya tek dosya bazında: `git checkout v2.2-kisi-oncesi -- public/js/admin.js`
 
 ---
 
@@ -151,36 +225,40 @@ dönemin açılışı **0,4 sn**'ye iner. Silmek isterseniz taşıma tamamlandı
 
 ---
 
-## 3. Cloudflare Pages'e yayınlama
+## 3. Yayınlama (GitHub → Render)
 
-Site **https://dmo-sarf-istek.pages.dev** adresinde yayınlanır (statik site, build adımı yok).
-`public/` klasörü doğrudan yayınlanır; `functions/` klasörü varsa `/s/<token>` kısa linkleri için
-otomatik olarak dahil edilir.
+Site **https://dmo-sarf-istek.onrender.com** adresinde yayınlanır (statik site, build adımı yok).
+`public/` klasörü doğrudan yayınlanır.
 
-### A) Git üzerinden (önerilen)
+### A) Git üzerinden (mevcut kurulum)
 
-1. Bu klasörü bir Git deposuna gönderin (GitHub/GitLab).
-2. Cloudflare → **Workers & Pages → Create → Pages → Connect to Git** → depoyu seçin.
+1. Depoyu GitHub'da güncel tutun (`git push origin main`).
+2. Render → **New → Static Site** → GitHub deposunu seçin.
 3. Ayarlar:
-   - **Framework preset:** None
-   - **Build command:** (boş bırakın)
-   - **Build output directory:** `public`
-4. **Save and Deploy**.
+   - **Build Command:** (boş bırakın)
+   - **Publish Directory:** `public`
+   - **Auto-Deploy:** On (main dalına push'ta yeniden yayınlar)
+4. **Create Static Site**.
 
-### B) Komut satırından (hızlı)
+> Render, Cloudflare'deki `_redirects` / `_headers` dosyalarını okumaz; bu dosyalar
+> depoda zararsız biçimde durur. `functions/` klasörü de yalnızca Cloudflare içindir.
+> Render'da hem `/service` hem `/service.html` çalışır ve sorgu parametreleri korunur.
+
+### B) Komut satırından (alternatif)
 
 ```powershell
 npx --yes wrangler login
-npm run deploy:cf        # wrangler pages deploy public --project-name dmo-sarf-istek
+npm run deploy:cf        # (yalnızca Cloudflare kullanılıyorsa)
 ```
 
-Yayın adresi: **https://dmo-sarf-istek.pages.dev**
+Yayın adresi: **https://dmo-sarf-istek.onrender.com**
 
 > **Servis linkleri her zaman yayın adresini gösterir.** Adres
 > `public/js/firebase-config.js` içindeki **`PORTAL_BASE_URL`** değerinde sabitlidir
-> (`https://dmo-sarf-istek.pages.dev/service?token={token}`). Bu sayede admin paneli
+> (`https://dmo-sarf-istek.onrender.com/service.html?token={token}`). Bu sayede admin paneli
 > `localhost`'tan veya bir önizleme adresinden açılsa bile üretilen/kopyalanan linkler
-> canlı siteyi gösterir.
+> canlı siteyi gösterir. **Genel link** adresi de aynı değerden türetilir:
+> `https://dmo-sarf-istek.onrender.com/genel?kod={kod}`.
 
 ### 3.1 Servis linkleri (`PORTAL_BASE_URL`)
 
@@ -188,28 +266,28 @@ Servis linklerinin adresi `public/js/firebase-config.js` içindeki **`PORTAL_BAS
 değerinde sabitlidir:
 
 ```js
-export const PORTAL_BASE_URL = 'https://dmo-sarf-istek.pages.dev/service?token={token}';
+export const PORTAL_BASE_URL = 'https://dmo-sarf-istek.onrender.com/service.html?token={token}';
 ```
 
 Üretilen link:
 
 ```
-https://dmo-sarf-istek.pages.dev/service?token=<token>
+https://dmo-sarf-istek.onrender.com/service.html?token=<token>
 ```
 
-> **Neden `?token=`?** Cloudflare Pages, `/s/<token>` gibi yolları `.html` hedefine yeniden
-> yazarken 308 yönlendirmesi üretip token'ı düşürebiliyor. Sorgu biçimi her sunucuda
-> (Cloudflare, Netlify, yerel önizleme) sorunsuz çalışır.
+> **Neden `?token=`?** Token'ı adres yoluna gömmek yerine sorgu parametresi kullanmak,
+> `.html` uzantılı adreslerde ve olası yönlendirmelerde kodun kaybolmasını önler. Sorgu
+> biçimi her sunucuda (Render, Cloudflare, Netlify, yerel önizleme) sorunsuz çalışır.
 
-Kısa `/s/<token>` biçimini de kullanabilirsiniz; bunun için [functions/s/[[token]].js](functions/s/[[token]].js)
-fonksiyonu dağıtılmalı (`npm run deploy:cf` bunu dahil eder) ve `PORTAL_BASE_URL` şöyle olmalıdır:
+Kısa `/s/<token>` biçimi yalnızca **Cloudflare** kullanılıyorsa mümkündür; bunun için
+[functions/s/[[token]].js](functions/s/[[token]].js) fonksiyonu dağıtılmalı (`npm run deploy:cf`
+bunu dahil eder) ve `PORTAL_BASE_URL` şöyle olmalıdır:
 
 ```js
-export const PORTAL_BASE_URL = 'https://dmo-sarf-istek.pages.dev/s/{token}';
+export const PORTAL_BASE_URL = 'https://<site>/s/{token}';
 ```
 
-Fonksiyon, URL'yi değiştirmeden `service.html` içeriğini döndürür; `service.js` kodu
-`/s/<token>` yolundan okur. `_redirects` bu yolu **tanımlamaz** (aksine 308'e dönüşür).
+> **Render'da `/s/<token>` çalışmaz** (sorgu parametresi biçimini kullanın).
 
 Site adresiniz değişirse yalnızca bu satırı güncelleyip yeniden yayınlayın. Boş bırakılırsa
 linkler sayfanın açıldığı adresten üretilir.
@@ -252,7 +330,7 @@ Firebase Authentication, `localhost` alan adına izin verir; ek ayar gerekmez.
 4. **Servis Ekle** — servis adını yazın, altındaki **"Link hangi listelerde geçerli olsun?"**
    kutucuklarından bu servisin göreceği listeleri işaretleyin (**açık liste varsayılan olarak seçilidir**).
    Tek bir link üretilir ve **işaretlenen tüm listelerde geçerlidir**; her liste için ayrı link gerekmez.
-   Linkler `https://dmo-sarf-istek.pages.dev/service?token=<token>` biçimindedir ve adres
+   Linkler `https://dmo-sarf-istek.onrender.com/service.html?token=<token>` biçimindedir ve adres
    [firebase-config.js](public/js/firebase-config.js) içindeki `PORTAL_BASE_URL` ile sabittir.
    - Servis listesinde her satırda **📚 N liste** rozeti görünür (üzerine gelince liste adları).
    - **📚 düğmesi** ile servisin gördüğü listeler sonradan değiştirilebilir; **link aynı kalır**,
