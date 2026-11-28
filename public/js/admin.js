@@ -1660,7 +1660,13 @@ function renderMatrix() {
       <td class="row-total" style="font-weight:700;">${row.total ? fmt(row.total) : ''}</td>
     </tr>`;
   }
-  tbody.innerHTML = html || `<tr><td colspan="${5 + kolonlar.length + 1}" style="text-align:center;">Kayıt yok</td></tr>`;
+  // Seçilen görünümde hiç kolon yoksa (örn. henüz kişi eklenmemişse) yönlendirme göster.
+  const bosGorunum = !kolonlar.length
+    ? `<tr><td colspan="${5 + kolonlar.length + 1}" style="text-align:center;background:#fff7ed;color:#9a3412;padding:10px;">
+         Bu görünümde henüz kişi yok. <b>👥 Kişiler</b> penceresinden kişi ekleyin veya 📥 Excel'den yükleyin.
+       </td></tr>`
+    : '';
+  tbody.innerHTML = bosGorunum + (html || `<tr><td colspan="${5 + kolonlar.length + 1}" style="text-align:center;">Kayıt yok</td></tr>`);
 
   // 5) Toplam satırı (filtreye uyan tüm satırlar üzerinden)
   let grand = 0;
