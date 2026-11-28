@@ -104,6 +104,7 @@ function kisiSec(id) {
     return;
   }
 
+  const pinGerekli = !!(STATE.link && STATE.link.pin);
   const root = $('modalRoot');
   root.innerHTML = `<div class="modal-backdrop">
     <div class="modal">
@@ -112,6 +113,11 @@ function kisiSec(id) {
         <div style="font-weight:700;">${esc(kisi.ad || '')}</div>
         <div class="hint" style="margin:4px 0 0;">${esc(altSatir(kisi) || '—')}</div>
       </div>
+      ${pinGerekli
+        ? `<label for="pinGiris" style="margin-top:12px;">PIN</label>
+           <input type="text" id="pinGiris" inputmode="numeric" maxlength="6" placeholder="4-6 haneli PIN">
+           <p class="hint" id="pinHata" style="color:#b91c1c;"></p>`
+        : ''}
       <p class="hint" style="margin-top:10px;">İstekler bu isim adına kaydedilir. Ortak bilgisayarda giriş yaptıysanız işiniz bitince sekmeyi kapatın.</p>
       <div class="actions">
         <button class="btn btn-gray" id="vazgec">Vazgeç</button>
@@ -120,11 +126,26 @@ function kisiSec(id) {
     </div>
   </div>`;
 
-  $('vazgec').onclick = () => { root.innerHTML = ''; };
-  $('devam').onclick = () => {
+  const devamEt = () => {
+    if (pinGerekli) {
+      const girilen = String($('pinGiris').value || '').trim();
+      if (girilen !== String(STATE.link.pin)) {
+        $('pinHata').textContent = 'PIN hatalı.';
+        $('pinGiris').value = '';
+        $('pinGiris').focus();
+        return;
+      }
+    }
     try { localStorage.setItem('dmo.genel.son.' + STATE.kod, kisi.id); } catch (e) { /* yoksay */ }
     location.href = 'service?token=' + encodeURIComponent(kisi.token);
   };
+
+  $('vazgec').onclick = () => { root.innerHTML = ''; };
+  $('devam').onclick = devamEt;
+  if (pinGerekli) {
+    $('pinGiris').addEventListener('keydown', e => { if (e.key === 'Enter') devamEt(); });
+    setTimeout(() => $('pinGiris').focus(), 60);
+  }
 }
 
 /* ---------------- Kayıt formu ---------------- */
@@ -208,6 +229,29 @@ async function formuGonder() {
   }
 }
 
+function metaYaz() {
+  const link = STATE.link || {};
+  const parcalar = [];
+  if (link.birim) parcalar.push(link.birim);
+  parcalar.push(`${STATE.kisiler.length} kayıtlı kişi`);
+  parcalar.push(`${(link.donemler || []).length} liste`);
+
+  const s = String(link.bitis || '');
+  const ms = s ? new Date(s).getTime() : NaN;
+  if (!s || isNaN(ms)) {
+    parcalar.push('süresiz');
+  } else {
+    const kalan = ms - Date.now();
+    if (kalan <= 0) parcalar.push('süre doldu — yalnızca görüntüleme');
+    else {
+      const gun = Math.floor(kalan / 86400000);
+      const saat = Math.floor((kalan % 86400000) / 3600000);
+      parcalar.push(gun > 0 ? `${gun} gün kaldı` : `${Math.max(1, saat)} saat kaldı`);
+    }
+  }
+  $('linkMeta').textContent = parcalar.join(' · ');
+}
+
 /* ---------------- Başlat ---------------- */
 
 async function boot() {
@@ -226,11 +270,7 @@ async function boot() {
     STATE.kisiler = kisiListesi(link);
 
     $('linkAd').textContent = link.ad || 'Personel Girişi';
-    const parcalar = [];
-    if (link.birim) parcalar.push(link.birim);
-    parcalar.push(`${STATE.kisiler.length} kayıtlı kişi`);
-    parcalar.push(`${(link.donemler || []).length} liste`);
-    $('linkMeta').textContent = parcalar.join(' · ');
+    metaYaz();
 
     panelGoster('secPanel');
     listeyiCiz();
@@ -257,9 +297,7 @@ async function boot() {
         if (!l) return;
         STATE.link = l;
         STATE.kisiler = kisiListesi(l);
-        $('linkMeta').textContent = [
-          l.birim || '', `${STATE.kisiler.length} kayıtlı kişi`, `${(l.donemler || []).length} liste`
-        ].filter(Boolean).join(' · ');
+        metaYaz();
         listeyiCiz();
         sonChipCiz();
       }).catch(() => {});

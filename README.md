@@ -76,7 +76,7 @@ dönemin açılışı **0,4 sn**'ye iner. Silmek isterseniz taşıma tamamlandı
 Servis başına ayrı link üretmek yerine **tek bir genel link** paylaşılabilir:
 
 1. Panelde **4 · Genel Link** bölümünden link oluşturun (ad + opsiyonel birim + listeler).
-   Oluştururken link otomatik kopyalanır.
+   İsteğe bağlı **başlangıç / bitiş zamanı** ve **PIN** (4-6 hane) girin. Oluştururken link otomatik kopyalanır.
 2. Personel `genel?kod=<kod>` adresini açar, **adını listeden seçer** ve kendi
    talebini girer. Kişi, sistemde normal bir servis kaydı gibi temsil edilir
    (`tip: 'kisi'`), bu yüzden istek/matris/Excel/yazdırma akışı aynı çalışır.
@@ -85,24 +85,57 @@ Servis başına ayrı link üretmek yerine **tek bir genel link** paylaşılabil
 4. Yönetici onayladığında kişi + kendi linki otomatik oluşturulur ve seçilen listelere eklenir.
 5. **👥 Kişiler** düğmesiyle kişileri arayın, düzenleyin, pasifleştirin, linkini kopyalayın veya silin.
 
+#### Süreli link (ihale dönemi)
+
+- Link oluştururken **Başlangıç / Bitiş** (tarih + saat) girilir; boş bırakılırsa **süresiz** olur.
+- Bitiş zamanı geçtiğinde kişi portala girmeye devam eder ama **yeni istek ekleyemez,
+  var olanı değiştiremez veya silemez**; listeyi görüntüler, İsteklerim'i görür ve **yazdırabilir**.
+- Bu kural hem ekranda (butonlar kilitlenir, kırmızı uyarı bandı) hem **Firestore kurallarında**
+  (`request.time < publicData.istekBitis`) uygulanır; istemci saati değiştirilse bile yazma reddedilir.
+- Süre sonradan değiştirilirse (`✏️` → tarihler) tüm kişilerin portal belgelerine yayılır.
+- Panelde her link için kalan süre rozeti görünür: `süresiz` / `N gün kaldı` / `süre doldu`.
+
+#### Toplu kişi yükleme (Excel)
+
+- **👥 Kişiler → ⬇️ Şablon** ile örnek dosyayı indirin.
+  Sütunlar: `Ad Soyad` (ünvansız), `Ünvan`, `Tip (dr/diger)`, `Branş`, `Birim`.
+  Şablonda ikinci bir "Açıklama" sayfası bulunur.
+- **📥 Excel'den Yükle** ile dosyayı seçin; kişiler **onay beklemeden** oluşturulur.
+- Aynı ad + branş ikinci kez eklenmez (o satır atlanır); boş/hatalı satırlar raporlanır.
+- Ad alanında ünvan zaten yazılıysa iki kez eklenmez.
+- 200 kişilik dosya ~1 saniyede eklenir (yazmalar 400'lük gruplar hâlinde).
+
 **Veri modeli**
 
 ```
-genelLinkler/{kod}          → ad, birim, aktif, onayGerekli, donemler[], branslar[],
+genelLinkler/{kod}          → ad, birim, aktif, onayGerekli, baslangic, bitis, pin,
+                              donemler[], branslar[],
                               kisiler: { <serviceId>: { ad, unvan, brans, birim, tip, token, aktif } }
 kayitTalepleri/{talepId}    → kod, ad, unvan, tip, brans, birim, durum, createdAt
 donemler/{d}/servisler/{id} → mevcut kayıt + tip:'kisi', kisi:{...}, genelKod
-publicData/{token}          → mevcut kayıt + tip:'kisi', kisi:{...}, genelKod
+publicData/{token}          → mevcut kayıt + tip:'kisi', kisi:{...}, genelKod, istekBitis (Timestamp)
 ```
 
 **Notlar**
 
 - Kişi linki, o kişinin gizli anahtarıdır; genel link ise yalnızca **kayıt kapısıdır**.
+- PIN, paylaşılan bilgisayarda yanlış kişi adına girişi azaltır; **güvenlik sınırı değildir**
+  (kişinin kendi linki PIN istemez).
 - Ortak bilgisayarlarda otomatik giriş yapılmaz: seçimden sonra "Bu siz misiniz?" onayı istenir.
 - Kişi girişinde taahhüt metni **tekil** yazılır ("tarafımdan … taahhüt ederim").
-- Aynı ad + branş ile ikinci kayıt engellenir; mükerrer kayıt için listeden seçim önerilir.
-- Kişi sayısı arttıkça matris sütunları çoğalır; kalabalık kullanımda kişileri
-  birim/branş altında toplayan görünüm sonraki fazda eklenecektir.
+
+#### Görünüm seçici (opsiyonel)
+
+Tabloda `⚙️` düğmesi, **Servis / Branş / Kişi** görünüm seçicisini açar (tercih tarayıcıda saklanır,
+varsayılan kapalı). Kişi sayısı arttığında:
+
+| Görünüm | Kolonlar | Düzenleme |
+|---|---|---|
+| **Servis** | Tüm servisler + kişiler (👤) | Açık |
+| **Kişi** | Yalnızca kişiler | Açık |
+| **Branş** | Kişiler branşına göre toplanır; servisler tek "Servisler" kolonunda | **Salt-okunur** (toplam gösterilir) |
+
+Excel çıktısı ekrandaki görünümü izler.
 
 #### Gerekli kurallar (yayınlanmazsa özellik çalışmaz)
 
@@ -116,12 +149,41 @@ match /kayitTalepleri/{talep} {
   allow create: if request.resource.data.keys().hasOnly(
                     ['kod', 'ad', 'unvan', 'tip', 'brans', 'birim', 'durum', 'createdAt'])
       && request.resource.data.durum == 'bekliyor'
+      && request.resource.data.tip in ['dr', 'diger']
       && request.resource.data.ad is string
       && request.resource.data.ad.size() >= 3
       && request.resource.data.ad.size() <= 80
       && request.resource.data.kod is string
       && get(/databases/$(database)/documents/genelLinkler/$(request.resource.data.kod)).data.aktif == true;
   allow read, update, delete: if isAdmin();
+}
+```
+
+**Süreli link için `publicData` bloğu** (bitiş zamanı geçmişse portal yazamaz):
+
+```js
+match /publicData/{token} {
+  function isPortalUpdate() {
+    let after = request.resource.data;
+    let before = resource.data;
+    return after.diff(before).affectedKeys().hasOnly(['istekler'])
+        && after.donemId == before.donemId
+        && after.serviceId == before.serviceId
+        && after.name == before.name
+        && after.istekler is map
+        && after.istekler.size() <= 5000;
+  }
+
+  function sureGecerli() {
+    return !('istekBitis' in resource.data)
+        || resource.data.istekBitis == null
+        || request.time < resource.data.istekBitis;
+  }
+
+  allow get: if true;
+  allow list: if isAdmin();
+  allow create, delete: if isAdmin();
+  allow update: if isAdmin() || (isPortalUpdate() && sureGecerli());
 }
 ```
 

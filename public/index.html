@@ -124,6 +124,18 @@
         <div class="row" style="margin-top:6px;">
           <input type="text" id="genelBirim" placeholder="Birim (ops. Ameliyathane)" style="flex:1; min-width:0;">
         </div>
+        <div class="row" style="margin-top:6px;">
+          <label class="mini" for="genelBas">Başlangıç</label>
+          <input type="datetime-local" id="genelBas" style="flex:1; min-width:0;">
+        </div>
+        <div class="row" style="margin-top:6px;">
+          <label class="mini" for="genelBit">Bitiş</label>
+          <input type="datetime-local" id="genelBit" style="flex:1; min-width:0;">
+        </div>
+        <div class="row" style="margin-top:6px;">
+          <input type="text" id="genelPin" placeholder="PIN (ops. 4-6 hane)" inputmode="numeric" maxlength="6" style="width:150px;">
+          <span class="small-note" style="margin:0;">boş = PIN yok</span>
+        </div>
         <div class="svc-donemler" id="genelDonemPicker"></div>
         <div class="row" style="margin-top:6px;">
           <button class="btn btn-sm" id="genelEkleBtn">➕ Oluştur</button>
@@ -191,6 +203,12 @@
           <div class="ws-tools">
             <input type="text" id="mainFilter" class="filter-input" placeholder="🔍 malzeme ara...">
             <button class="btn btn-sm btn-gray" id="clearColFiltersBtn" title="Sütun filtrelerini temizle">🧹 Filtre</button>
+            <button class="btn btn-sm btn-gray" id="gorunumBtn" title="Görünüm seçiciyi aç/kapat (servis / branş / kişi)">⚙️</button>
+            <select id="gorunumSel" class="filter-input hidden" style="width:auto; min-width:96px;" title="Tablo görünümü">
+              <option value="servis">Servis</option>
+              <option value="brans">Branş</option>
+              <option value="kisi">Kişi</option>
+            </select>
             <button class="btn btn-sm btn-gray" id="donemAyarBtn" title="Dönem adı ve ihale süresini düzenle">✏️ Dönem</button>
             <button class="btn btn-sm btn-green" id="exportXlsxBtn">⬇️ Excel</button>
             <button class="btn btn-sm btn-orange" id="ciktiBtn" title="Servisler dahil / hariç çıktı al">🖨 Çıktı</button>

@@ -24,6 +24,7 @@ const STATE = {
   branslar: [],
   requests: {},
   requestInfo: {},
+  sureBitti: false,
   selectedServiceId: null
 };
 
@@ -89,6 +90,36 @@ function applyPublicData(pub, donemId) {
   STATE.requestInfo = requestInfo;
 }
 
+/* ---------------- Süre (bitiş) durumu ---------------- */
+// Bitiş zamanı geçmişse portal salt-okunur olur: yeni istek eklenemez,
+// mevcut istekler görüntülenip yazdırılabilir. Aynı kural sunucuda da geçerlidir.
+function sureDurumGuncelle() {
+  const ts = STATE.pub ? STATE.pub.istekBitis : null;
+  const ms = api.bitisMs(ts);
+  STATE.sureBitti = ms !== null && Date.now() > ms;
+
+  const el = $('sureBanner');
+  if (!el) return;
+  if (ms === null) {
+    el.classList.add('hidden');
+    el.innerHTML = '';
+    return;
+  }
+
+  const metin = new Date(ms).toLocaleString('tr-TR', {
+    day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'
+  });
+  el.classList.remove('hidden');
+  if (STATE.sureBitti) {
+    el.className = 'sure-banner no-print';
+    el.innerHTML = `⏰ <b>Talep süresi doldu</b> (${esc(metin)}). Yeni istek eklenemez veya değiştirilemez; ` +
+      `mevcut isteklerinizi görüntüleyip yazdırabilirsiniz.`;
+  } else {
+    el.className = 'sure-banner bilgi no-print';
+    el.innerHTML = `⏳ Talep süresi: <b>${esc(metin)}</b> tarihine kadar. Sonrasında yeni istek eklenemez.`;
+  }
+}
+
 /* ---------------- Listeler (dönemler) ---------------- */
 
 function donemEtiket(u) {
@@ -137,6 +168,7 @@ async function listeAc(donemId) {
   $('bransSelect').innerHTML = '<option value="">Tümü</option>' +
     STATE.branslar.map(b => `<option value="${esc(b)}">${esc(b)}</option>`).join('');
 
+  sureDurumGuncelle();
   listeSecenekleri();
   renderList();
   renderMy();
@@ -151,6 +183,7 @@ function subscribe(token) {
     STATE.pub = pub;
     STATE.service = { id: STATE.service.id, name: String(pub.name || '').trim() };
     STATE.uyeler = api.hubUyeler(pub);
+    sureDurumGuncelle();
 
     if ($('loginPanel').classList.contains('hidden') && STATE.donem) {
       const secili = uyeBul(STATE.donem.id);
@@ -341,6 +374,13 @@ function renderList() {
     const sartBtn = m.smtKodu
       ? `<button class="btn btn-sm btn-orange" data-sart="${esc(m.smtKodu)}" title="Şartnameyi aç">📄</button>`
       : '<span class="hint">—</span>';
+    const islem = STATE.sureBitti
+      ? (mevcut
+          ? `<span class="badge" title="Süre doldu — değiştirilemez">${fmt(mevcut)}</span>`
+          : '<span class="hint" title="Süre doldu — yeni istek eklenemez">—</span>')
+      : `<button class="btn btn-sm ${mevcut ? 'btn-gray' : 'btn-green'}" data-add="${esc(m.key)}">
+          ${mevcut ? '✏️ Güncelle' : '➕ Ekle'}
+        </button>`;
 
     html += `<tr>
       <td>${bas + idx + 1}</td>
@@ -350,11 +390,7 @@ function renderList() {
       <td>${esc(m.smtKodu)}</td>
       <td title="${esc((m.branslar || []).join(', '))}">${esc((m.branslar || []).join(', '))}</td>
       <td style="text-align:center;">${sartBtn}</td>
-      <td style="text-align:center;">
-        <button class="btn btn-sm ${mevcut ? 'btn-gray' : 'btn-green'}" data-add="${esc(m.key)}">
-          ${mevcut ? '✏️ Güncelle' : '➕ Ekle'}
-        </button>
-      </td>
+      <td style="text-align:center;">${islem}</td>
     </tr>`;
   });
 
@@ -385,6 +421,11 @@ function renderMy() {
 
   rows.forEach(r => {
     i++;
+    const islemHucre = STATE.sureBitti
+      ? '<span class="hint" title="Süre doldu — istekler değiştirilemez">kilitli</span>'
+      : `<button class="btn btn-sm btn-gray" data-edit="${esc(r.key)}" title="Miktarı güncelle">✏️</button>
+         <button class="btn btn-sm btn-red" data-del="${esc(r.key)}" title="Sil">🗑</button>`;
+
     html += `<tr>
       <td>${i}</td>
       <td class="kod-cell" title="${kodTitle(r.sutKodu)}">${kodHucre(r.sutKodu)}</td>
@@ -392,10 +433,7 @@ function renderMy() {
       <td title="${esc(r.tanim)}">${esc(r.tanim)}</td>
       <td style="text-align:right; font-variant-numeric:tabular-nums; font-weight:600;">${fmt(r.miktar)}</td>
       <td style="font-size:11px; white-space:nowrap;">${esc(fmtTs(r.tarih))}</td>
-      <td class="no-print" style="text-align:center; white-space:nowrap;">
-        <button class="btn btn-sm btn-gray" data-edit="${esc(r.key)}" title="Miktarı güncelle">✏️</button>
-        <button class="btn btn-sm btn-red" data-del="${esc(r.key)}" title="Sil">🗑</button>
-      </td>
+      <td class="no-print" style="text-align:center; white-space:nowrap;">${islemHucre}</td>
     </tr>`;
   });
 
@@ -447,6 +485,7 @@ function taahhutBilgi(kalem) {
 /* ---------------- Miktar girişi ---------------- */
 
 function openAmountModal(key) {
+  if (STATE.sureBitti) return toast('Talep süresi doldu — yeni istek eklenemez');
   const m = STATE.materials.find(x => x.key === key);
   if (!m) return;
   const mevcut = (STATE.requests[m.key] && STATE.requests[m.key][STATE.selectedServiceId]) || '';
@@ -478,6 +517,7 @@ function openAmountModal(key) {
 }
 
 async function kaydetModal(key) {
+  if (STATE.sureBitti) return toast('Talep süresi doldu — kaydedilemez');
   const v = Number($('modalAmt').value);
   if (!v || v <= 0) { toast('Geçerli bir miktar girin'); return; }
   if (!STATE.donem) { toast('Önce bir liste açın'); return; }
@@ -505,6 +545,7 @@ async function kaydetModal(key) {
 
 async function istekSil(key) {
   if (!STATE.donem) return;
+  if (STATE.sureBitti) return toast('Talep süresi doldu — silinemez');
   if (!confirm('Bu istek silinsin mi?')) return;
   try {
     await api.deleteRequestByToken(STATE.token, STATE.donem.id, key);

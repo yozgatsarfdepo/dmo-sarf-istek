@@ -63,6 +63,8 @@ const STATE = {
   pageSize: 200,
   page: 1,
   pageSignature: '',
+  gorunum: 'servis',
+  gorunumAktif: false,
   lastRender: { rows: [], svcCols: [], grand: 0 }
 };
 
@@ -262,6 +264,21 @@ async function loadGenelLinks() {
   await genelTalepleriYukle();
 }
 
+function sureEtiketi(link) {
+  const bitis = String((link && link.bitis) || '');
+  if (!bitis) return { sinif: 'ok', metin: 'süresiz' };
+  const ms = new Date(bitis).getTime();
+  if (isNaN(ms)) return { sinif: 'ok', metin: 'süresiz' };
+  const kalan = ms - Date.now();
+  if (kalan <= 0) return { sinif: 'bitti', metin: 'süre doldu' };
+  const gun = Math.floor(kalan / 86400000);
+  const saat = Math.floor((kalan % 86400000) / 3600000);
+  return {
+    sinif: gun <= 3 ? 'yakin' : 'ok',
+    metin: gun > 0 ? `${gun} gün kaldı` : (saat > 0 ? `${saat} saat kaldı` : `${Math.max(1, Math.floor(kalan / 60000))} dk kaldı`)
+  };
+}
+
 function renderGenelLinks() {
   const el = $('genelList');
   if (!el) return;
@@ -277,11 +294,15 @@ function renderGenelLinks() {
     const kod = String(l.kod || l.id || '');
     const kisi = Object.keys(l.kisiler || {}).length;
     const url = genelUrl(kod);
+    const sure = sureEtiketi(l);
+    const pin = l.pin ? ' 🔒' : '';
     return `<div class="svc-list-item">
-      <span class="name" title="${esc(l.ad || kod)}">${esc(l.ad || kod)}${l.aktif === false ? ' <i style="color:#b91c1c;font-style:normal;">(kapalı)</i>' : ''}</span>
+      <span class="name" title="${esc(l.ad || kod)}">${esc(l.ad || kod)}${pin}${l.aktif === false ? ' <i style="color:#b91c1c;font-style:normal;">(kapalı)</i>' : ''}</span>
+      <span class="genel-sure ${sure.sinif}" title="${esc(l.bitis ? 'Bitiş: ' + fmtTs(l.bitis) : 'Süre sınırı yok')}">${esc(sure.metin)}</span>
       <span class="lists ${kisi ? '' : 'tek'}" title="${kisi} kişi">👥 ${kisi}</span>
       <span class="url" title="${esc(url)}">${esc(url)}</span>
       <button class="btn btn-sm btn-gray" data-kisiler="${esc(kod)}" title="Kişileri yönet">👥</button>
+      <button class="btn btn-sm btn-gray" data-gedit="${esc(kod)}" title="Link ayarları (tarih / PIN / ad)">✏️</button>
       <button class="btn btn-sm btn-gray" data-gcopy="${esc(url)}" title="Genel linki kopyala">📋</button>
       <button class="btn btn-sm btn-red" data-gdel="${esc(kod)}" title="Genel linki sil">🗑</button>
     </div>`;
@@ -289,6 +310,9 @@ function renderGenelLinks() {
 
   el.querySelectorAll('[data-kisiler]').forEach(b => {
     b.onclick = () => openKisiModal(b.dataset.kisiler);
+  });
+  el.querySelectorAll('[data-gedit]').forEach(b => {
+    b.onclick = () => openGenelAyarModal(b.dataset.gedit);
   });
   el.querySelectorAll('[data-gcopy]').forEach(b => {
     b.onclick = async () => {
@@ -299,6 +323,68 @@ function renderGenelLinks() {
   el.querySelectorAll('[data-gdel]').forEach(b => {
     b.onclick = () => genelLinkSil(b.dataset.gdel);
   });
+}
+
+// Tarih/saat alanları için "YYYY-MM-DDTHH:mm" biçimi
+function dtYerel(v) {
+  const s = String(v || '');
+  if (!s) return '';
+  const d = new Date(s);
+  if (isNaN(d.getTime())) return '';
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+async function openGenelAyarModal(kod) {
+  const link = (genelLinkler || []).find(l => String(l.kod || l.id) === kod);
+  if (!link) return toast('Link bulunamadı');
+  const root = $('modalRoot');
+
+  root.innerHTML = `<div class="modal-backdrop">
+    <div class="modal" style="width:min(560px,96vw);">
+      <h3>✏️ Genel Link Ayarları</h3>
+      <label for="ayAd">Link adı</label>
+      <input type="text" id="ayAd" value="${esc(link.ad || '')}">
+      <label for="ayBirim" style="margin-top:8px;">Birim</label>
+      <input type="text" id="ayBirim" value="${esc(link.birim || '')}">
+      <label for="ayBas" style="margin-top:8px;">Başlangıç</label>
+      <input type="datetime-local" id="ayBas" value="${esc(dtYerel(link.baslangic))}" style="width:100%;">
+      <label for="ayBit" style="margin-top:8px;">Bitiş</label>
+      <input type="datetime-local" id="ayBit" value="${esc(dtYerel(link.bitis))}" style="width:100%;">
+      <label for="ayPin" style="margin-top:8px;">PIN (4-6 hane, boş = yok)</label>
+      <input type="text" id="ayPin" inputmode="numeric" maxlength="6" value="${esc(link.pin || '')}">
+      <label class="chk" style="margin-top:10px;"><input type="checkbox" id="ayAktif" ${link.aktif === false ? '' : 'checked'}> Link açık (kapatılırsa form ve giriş engellenir)</label>
+      <p class="hint" style="margin-top:8px;">Bitiş zamanı geçince personel <b>yeni istek ekleyemez</b>; mevcut isteklerini görüntüleyip yazdırabilir.</p>
+      <div class="actions">
+        <button class="btn btn-gray" id="ayIptal">İptal</button>
+        <button class="btn" id="ayKaydet">Kaydet</button>
+      </div>
+    </div>
+  </div>`;
+
+  const kapat = () => { root.innerHTML = ''; };
+  $('ayIptal').onclick = kapat;
+  $('ayKaydet').onclick = async () => {
+    const btn = $('ayKaydet');
+    btn.disabled = true;
+    try {
+      await api.updateGenelLink(kod, {
+        ad: $('ayAd').value,
+        birim: $('ayBirim').value,
+        baslangic: $('ayBas').value,
+        bitis: $('ayBit').value,
+        pin: $('ayPin').value,
+        aktif: $('ayAktif').checked
+      });
+      kapat();
+      toast('Link ayarları güncellendi');
+      await loadGenelLinks();
+    } catch (e) {
+      alert('Kaydedilemedi: ' + (e && e.message ? e.message : e));
+    } finally {
+      btn.disabled = false;
+    }
+  };
 }
 
 async function genelLinkSil(kod) {
@@ -458,8 +544,13 @@ async function openKisiModal(kod) {
       <div class="hint" id="kisiBaslik" style="margin:0 0 8px;"></div>
       <div class="row">
         <input type="text" id="kisiAra" placeholder="🔍 ad / ünvan / branş / birim" style="flex:1;min-width:180px;">
+        <label class="btn btn-sm btn-green" style="display:inline-block;" title="Excel/CSV'den topluca kişi ekle">📥 Excel'den Yükle
+          <input type="file" id="kisiDosya" accept=".xlsx,.xls,.csv" style="display:none;">
+        </label>
+        <button class="btn btn-sm btn-gray" id="kisiSablon" title="Örnek Excel şablonunu indir">⬇️ Şablon</button>
         <button class="btn btn-sm btn-gray" id="kisiKapat">Kapat</button>
       </div>
+      <div class="small-note" id="kisiYuklemeNot" style="margin-top:6px;"></div>
       <div class="modal-table-wrap">
         <table class="modal-table">
           <thead><tr><th>Ad Soyad</th><th>Ünvan</th><th>Branş</th><th>Birim</th><th>Durum</th><th>İşlem</th></tr></thead>
@@ -590,6 +681,112 @@ async function openKisiModal(kod) {
   $('kisiKapat').onclick = () => { acik = false; root.innerHTML = ''; };
   $('kisiAra').oninput = ciz;
 
+  // --- Şablon indirme ---
+  $('kisiSablon').onclick = async () => {
+    if (!XLSX) toast('Excel kütüphanesi yükleniyor...');
+    const hazir = await ensureXlsx();
+    if (!hazir) return alert('Excel kütüphanesi yüklenemedi.');
+    const aoa = [
+      ['Ad Soyad', 'Ünvan', 'Tip (dr/diger)', 'Branş', 'Birim'],
+      ['Mehmet Ekici', 'Uzm. Dr.', 'dr', 'KARDİYOLOJİ', (link && link.birim) || 'Ameliyathane'],
+      ['Ayşe Yılmaz', 'Hemşire', 'diger', 'KARDİYOLOJİ', (link && link.birim) || 'Anjiyo']
+    ];
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = [{ wch: 26 }, { wch: 16 }, { wch: 14 }, { wch: 38 }, { wch: 18 }];
+
+    const aciklama = [
+      ['Sütun', 'Açıklama'],
+      ['Ad Soyad', 'ÜNVANSIZ yazın (ör. Mehmet Ekici). Ünvan ayrı sütunda.'],
+      ['Ünvan', 'Prof. Dr. / Doç. Dr. / Uzm. Dr. / Dr. / Hemşire / Ebe / Sağlık Teknisyeni …'],
+      ['Tip (dr/diger)', 'Doktor için "dr", diğer sağlık personeli için "diger".'],
+      ['Branş', 'Dönemdeki branş adı (genel linkin branş listesindeki yazımla aynı olmalı).'],
+      ['Birim', 'Boş bırakılırsa genel linkteki birim kullanılır.'],
+      ['', ''],
+      ['Not', 'Aynı ad + branş ikinci kez eklenmez; o satır atlanır.'],
+      ['Not', 'Bu sayfa silinebilir; yalnızca "Kişiler" sayfası okunur.']
+    ];
+    const ws2 = XLSX.utils.aoa_to_sheet(aciklama);
+    ws2['!cols'] = [{ wch: 18 }, { wch: 90 }];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Kişiler');
+    XLSX.utils.book_append_sheet(wb, ws2, 'Açıklama');
+    xlsxKaydet(wb, 'kisi-sablonu.xlsx');
+    toast('Şablon indirildi');
+  };
+
+  // --- Toplu yükleme ---
+  $('kisiDosya').addEventListener('change', async e => {
+    const dosya = e.target.files[0];
+    if (!dosya) return;
+    if (!XLSX) toast('Excel kütüphanesi yükleniyor...');
+    const hazir = await ensureXlsx();
+    if (!hazir) { e.target.value = ''; return alert('Excel kütüphanesi yüklenemedi.'); }
+
+    const not = $('kisiYuklemeNot');
+    if (not) not.textContent = 'Dosya okunuyor…';
+
+    const reader = new FileReader();
+    reader.onload = async evt => {
+      try {
+        const wb = XLSX.read(new Uint8Array(evt.target.result), { type: 'array' });
+        const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
+        if (!rows.length) { if (not) not.textContent = 'Dosya boş.'; return; }
+
+        const keys = Object.keys(rows[0]);
+        const bul = adlar => {
+          for (const ad of adlar) {
+            const sade = aramaNormal(ad).replace(/\s/g, '');
+            const ham = keys.find(k => aramaNormal(k).replace(/\s/g, '') === sade);
+            if (ham) return ham;
+          }
+          return null;
+        };
+        const kAd = bul(['Ad Soyad', 'AdSoyad', 'Ad', 'İsim']);
+        const kUnvan = bul(['Ünvan', 'Unvan', 'Title']);
+        const kTip = bul(['Tip', 'Tip (dr/diger)', 'Tür']);
+        const kBrans = bul(['Branş', 'Brans', 'Klinik']);
+        const kBirim = bul(['Birim', 'Servis', 'Birim / Servis']);
+        if (!kAd || !kBrans) throw new Error('"Ad Soyad" ve "Branş" sütunları gerekli');
+
+        const satirlar = rows.map(r => {
+          const tipHam = aramaNormal(String(r[kTip] || '')).trim();
+          return {
+            ad: String(r[kAd] || '').trim(),
+            unvan: kUnvan ? String(r[kUnvan] || '').trim() : '',
+            tip: /^(dr|doktor|doctor)/.test(tipHam) ? 'dr' : 'diger',
+            brans: String(r[kBrans] || '').trim(),
+            birim: kBirim ? String(r[kBirim] || '').trim() : ''
+          };
+        }).filter(x => x.ad || x.brans);
+
+        if (!satirlar.length) throw new Error('Geçerli satır bulunamadı');
+        if (not) not.textContent = `${satirlar.length} satır eklenecek…`;
+
+        const res = await api.topluKisiEkle(kod, satirlar, n => {
+          if (not) not.textContent = `Ekleniyor… ${n}`;
+        });
+
+        if (not) {
+          not.textContent = `${res.eklenen} kişi eklendi` +
+            (res.atlanan ? ` · ${res.atlanan} atlandı` : '') +
+            (res.hatalar.length ? ` (${res.hatalar.slice(0, 3).join('; ')}${res.hatalar.length > 3 ? '…' : ''})` : '');
+        }
+        toast(`${res.eklenen} kişi eklendi`);
+        link = await api.getGenelLink(kod);
+        ciz();
+        await loadGenelLinks();
+        if (STATE.activeDonemId) await openDonem(STATE.activeDonemId);
+      } catch (err) {
+        if (not) not.textContent = '';
+        alert('Yüklenemedi: ' + (err && err.message ? err.message : err));
+      } finally {
+        e.target.value = '';
+      }
+    };
+    reader.readAsArrayBuffer(dosya);
+  });
+
   try {
     link = await api.getGenelLink(kod);
     if (!link) { root.innerHTML = ''; return toast('Genel link bulunamadı'); }
@@ -603,17 +800,22 @@ async function openKisiModal(kod) {
 $('genelEkleBtn').onclick = async () => {
   const ad = String($('genelAd').value || '').trim();
   const birim = String($('genelBirim').value || '').trim();
+  const baslangic = String($('genelBas').value || '').trim();
+  const bitis = String($('genelBit').value || '').trim();
+  const pin = String($('genelPin').value || '').trim();
   const donemler = Array.from(document.querySelectorAll('#genelDonemPicker input[type="checkbox"]'))
     .filter(x => x.checked).map(x => x.value);
   if (!ad) return toast('Link adı yazın');
   if (!donemler.length) return toast('En az bir liste işaretleyin');
+  if (pin && !/^\d{4,6}$/.test(pin)) return toast('PIN 4-6 haneli sayı olmalı');
 
   const btn = $('genelEkleBtn');
   btn.disabled = true;
   try {
-    const res = await api.createGenelLink({ ad, birim, donemler });
+    const res = await api.createGenelLink({ ad, birim, donemler, baslangic, bitis, pin });
     $('genelAd').value = '';
     $('genelBirim').value = '';
+    $('genelPin').value = '';
     await loadGenelLinks();
     const ok = await copyText(genelUrl(res.kod));
     toast(ok ? 'Link oluşturuldu ve kopyalandı' : 'Link oluşturuldu');
@@ -1128,15 +1330,6 @@ function thSort(key, label, extra) {
   return `<th class="sortable" data-sort="${esc(key)}" style="${extra || ''}">${label} <span class="sort-ind">${sortIndicator(key)}</span></th>`;
 }
 
-function svcTh(s) {
-  const key = 'svc:' + s.id;
-  const nm = String(s.name || '').trim() || '(adsız)';
-  const ipucu = s.tip === 'kisi'
-    ? [nm, s.kisi && s.kisi.brans, s.kisi && s.kisi.birim].filter(Boolean).join(' · ')
-    : nm;
-  return `<th class="sortable" data-sort="${esc(key)}" title="${esc(ipucu)}" style="text-align:center;">${s.tip === 'kisi' ? '👤 ' : ''}${esc(nm)} <span class="sort-ind">${sortIndicator(key)}</span></th>`;
-}
-
 // Sütun genişlikleri: TOPLAM sabit ve sağda kalır, servis sütunları daralır,
 // kalan alan malzeme adına (Tanım) verilir.
 const COL_W = {
@@ -1254,6 +1447,93 @@ function renderPager(toplam, sayfa, sayfaSayisi) {
   }
 }
 
+/* ---------------- Görünüm (servis / branş / kişi) ---------------- */
+// Opsiyonel: yalnızca ayarlardan açılırsa görünür. Varsayılan "servis".
+const GORUNUM_KEY = 'dmo.gorunum.aktif';
+
+function gorunumSeciciyiUygula() {
+  const sel = $('gorunumSel');
+  if (!sel) return;
+  const aktif = STATE.gorunumAktif;
+  sel.classList.toggle('hidden', !aktif);
+  sel.value = STATE.gorunum || 'servis';
+  if (!aktif) STATE.gorunum = 'servis';
+  const btn = $('gorunumBtn');
+  if (btn) btn.style.background = aktif ? 'var(--brand-soft)' : '';
+}
+
+function initGorunum() {
+  let aktif = false;
+  try { aktif = localStorage.getItem(GORUNUM_KEY) === '1'; } catch (e) { aktif = false; }
+  STATE.gorunumAktif = aktif;
+  STATE.gorunum = 'servis';
+  gorunumSeciciyiUygula();
+
+  const btn = $('gorunumBtn');
+  if (btn) {
+    btn.onclick = () => {
+      STATE.gorunumAktif = !STATE.gorunumAktif;
+      try { localStorage.setItem(GORUNUM_KEY, STATE.gorunumAktif ? '1' : '0'); } catch (e) { /* yoksay */ }
+      if (!STATE.gorunumAktif) STATE.gorunum = 'servis';
+      gorunumSeciciyiUygula();
+      if (STATE.donem) renderMatrix();
+      toast(STATE.gorunumAktif ? 'Görünüm seçici açıldı' : 'Görünüm seçici kapatıldı');
+    };
+  }
+
+  const sel = $('gorunumSel');
+  if (sel) {
+    sel.onchange = () => {
+      STATE.gorunum = sel.value;
+      if (STATE.donem) renderMatrix();
+      const brans = STATE.gorunum === 'brans';
+      toast(brans ? 'Branş görünümü: hücreler salt-okunur' : `Görünüm: ${sel.options[sel.selectedIndex].text}`);
+    };
+  }
+}
+
+function gorunumKolonlari() {
+  const list = STATE.donem.services || [];
+  const gorunum = STATE.gorunum || 'servis';
+
+  if (gorunum === 'kisi') {
+    return list.filter(s => s.tip === 'kisi')
+      .map(s => ({ id: s.id, name: String(s.name || '').trim() || '(adsız)', uyeIds: [s.id], kisi: true }));
+  }
+
+  if (gorunum === 'brans') {
+    const kisiler = list.filter(s => s.tip === 'kisi');
+    const servisler = list.filter(s => s.tip !== 'kisi');
+    const map = new Map();
+    for (const k of kisiler) {
+      const b = String((k.kisi && k.kisi.brans) || '').trim() || '(branş yok)';
+      if (!map.has(b)) map.set(b, { id: 'br' + map.size, name: b, uyeIds: [], brans: true });
+      map.get(b).uyeIds.push(k.id);
+    }
+    const cols = Array.from(map.values()).sort((a, b) => TR_COLLATOR.compare(a.name, b.name));
+    if (servisler.length) {
+      cols.push({ id: 'brservis', name: 'Servisler', uyeIds: servisler.map(s => s.id), brans: true });
+    }
+    return cols;
+  }
+
+  return list.map(s => ({
+    id: s.id,
+    name: String(s.name || '').trim() || '(adsız)',
+    uyeIds: [s.id],
+    kisi: s.tip === 'kisi'
+  }));
+}
+
+function kolTh(kol) {
+  const key = 'svc:' + kol.id;
+  const ipucu = kol.brans
+    ? `${kol.name} · ${kol.uyeIds.length} kayıt toplamı`
+    : (kol.kisi ? `${kol.name} (kişi)` : kol.name);
+  return `<th class="sortable" data-sort="${esc(key)}" title="${esc(ipucu)}" style="text-align:center;">` +
+    `${kol.kisi ? '👤 ' : ''}${esc(kol.name)} <span class="sort-ind">${sortIndicator(key)}</span></th>`;
+}
+
 function toplamlariYenile() {
   if (!STATE.donem) return;
   const rows = (STATE.lastRender && STATE.lastRender.rows) || [];
@@ -1273,7 +1553,7 @@ function renderMatrix() {
   if (!STATE.donem) return;
   const thead = $('mainThead'), tbody = $('mainTbody'), tfoot = $('mainTfoot');
   const filter = $('mainFilter').value;
-  const svcCols = STATE.donem.services;
+  const kolonlar = gorunumKolonlari();
   const infoAll = STATE.donem.requestInfo || {};
 
   thead.innerHTML = `<tr>
@@ -1282,7 +1562,7 @@ function renderMatrix() {
     ${thSort('tanim', 'Malzeme Tanımı')}
     ${thSort('smtKodu', 'SMT Kodu')}
     <th style="text-align:center;">Şartname</th>
-    ${svcCols.map(svcTh).join('')}
+    ${kolonlar.map(kolTh).join('')}
     ${thSort('total', 'TOPLAM', 'text-align:center;')}
   </tr>
   <tr class="filter-row">
@@ -1291,11 +1571,11 @@ function renderMatrix() {
     <th>${filterSelectHTML('tanim')}</th>
     <th>${filterSelectHTML('smtKodu')}</th>
     <th style="text-align:center;">—</th>
-    ${svcCols.map(s => `<th>${filterSelectHTML('svc:' + s.id)}</th>`).join('')}
+    ${kolonlar.map(k => `<th>${filterSelectHTML('svc:' + k.id)}</th>`).join('')}
     <th>${filterSelectHTML('total')}</th>
   </tr>`;
 
-  applyColWidths(svcCols.length);
+  applyColWidths(kolonlar.length);
 
   // 1) Satırları hazırla
   const rows = [];
@@ -1309,9 +1589,10 @@ function renderMatrix() {
 
     const vals = {};
     let total = 0;
-    for (const s of svcCols) {
-      const v = cellRaw(m, s.id);
-      vals[s.id] = v;
+    for (const kol of kolonlar) {
+      let v = 0;
+      for (const sid of kol.uyeIds) v += cellRaw(m, sid);
+      vals[kol.id] = v;
       total += v;
     }
     rows.push({ m, vals, total, info: infoAll[m.key] || {} });
@@ -1334,7 +1615,7 @@ function renderMatrix() {
   }
 
   // 3) Sayfa dilimi (filtre/sıralama değişince ilk sayfaya dön)
-  const imza = [filter, JSON.stringify(STATE.colFilters), STATE.sortKey, STATE.sortDir, STATE.pageSize].join('|');
+  const imza = [filter, JSON.stringify(STATE.colFilters), STATE.sortKey, STATE.sortDir, STATE.pageSize, STATE.gorunum].join('|');
   if (STATE.pageSignature !== imza) { STATE.pageSignature = imza; STATE.page = 1; }
 
   const boyut = STATE.pageSize > 0 ? STATE.pageSize : Math.max(1, visible.length);
@@ -1345,17 +1626,24 @@ function renderMatrix() {
   const sayfaSatirlari = visible.slice(bas, bas + boyut);
 
   // 4) Gövde (yalnızca aktif sayfa)
+  // Branş görünümü birden çok kişiyi toplar; hücre düzenlemeye kapalıdır.
   let html = '';
   for (const row of sayfaSatirlari) {
     const m = row.m;
     let cells = '';
-    for (const s of svcCols) {
-      const v = row.vals[s.id];
-      const rec = row.info[s.id];
+    for (const kol of kolonlar) {
+      const v = row.vals[kol.id];
+      if (kol.brans) {
+        cells += `<td style="text-align:center;color:#475569;" title="${esc(kol.name)} · ${kol.uyeIds.length} kayıt">
+          ${v ? fmt(v) : ''}</td>`;
+        continue;
+      }
+      const sid = kol.uyeIds[0];
+      const rec = row.info[sid];
       const ts = rec && rec.tarih ? tsKisa(rec.tarih) : '';
       const tsEsc = ts ? esc(ts) : '';
       cells += `<td style="text-align:center;">
-        <input type="number" min="0" class="amount-input" data-key="${esc(m.key)}" data-sid="${esc(s.id)}" value="${v || ''}" title="${tsEsc ? 'Son kayıt: ' + tsEsc : ''}">
+        <input type="number" min="0" class="amount-input" data-key="${esc(m.key)}" data-col="${esc(kol.id)}" value="${v || ''}" title="${tsEsc ? 'Son kayıt: ' + tsEsc : ''}">
         ${tsEsc ? `<div class="cell-ts" title="${tsEsc}">🕒 ${tsEsc}</div>` : ''}
       </td>`;
     }
@@ -1372,28 +1660,30 @@ function renderMatrix() {
       <td class="row-total" style="font-weight:700;">${row.total ? fmt(row.total) : ''}</td>
     </tr>`;
   }
-  tbody.innerHTML = html || `<tr><td colspan="${5 + svcCols.length + 1}" style="text-align:center;">Kayıt yok</td></tr>`;
+  tbody.innerHTML = html || `<tr><td colspan="${5 + kolonlar.length + 1}" style="text-align:center;">Kayıt yok</td></tr>`;
 
   // 5) Toplam satırı (filtreye uyan tüm satırlar üzerinden)
   let grand = 0;
-  const servisToplam = {};
+  const kolToplam = {};
   for (const row of visible) {
     grand += row.total;
-    for (const s of svcCols) servisToplam[s.id] = (servisToplam[s.id] || 0) + (row.vals[s.id] || 0);
+    for (const kol of kolonlar) kolToplam[kol.id] = (kolToplam[kol.id] || 0) + (row.vals[kol.id] || 0);
   }
-  tfoot.innerHTML = toplamSatiriHTML(svcCols, servisToplam, grand);
+  tfoot.innerHTML = toplamSatiriHTML(kolonlar, kolToplam, grand);
   $('grandBadge').textContent = 'Toplam: ' + fmt(grand);
   $('rowBadge').textContent = visible.length + (beforeColFilter !== visible.length ? ' / ' + beforeColFilter : '') + ' satır';
   renderPager(visible.length, sayfa, sayfaSayisi);
 
-  STATE.lastRender = { rows: visible, svcCols, grand };
+  STATE.lastRender = { rows: visible, svcCols: kolonlar, grand };
 
   // 6) Olaylar
   tbody.querySelectorAll('.amount-input').forEach(inp => {
     inp.addEventListener('change', async e => {
       const hedef = e.target;
       const key = hedef.dataset.key;
-      const sid = hedef.dataset.sid;
+      const kol = kolonlar.find(k => k.id === hedef.dataset.col);
+      if (!kol || kol.brans || kol.uyeIds.length !== 1) { hedef.disabled = false; return; }
+      const sid = kol.uyeIds[0];
       const val = hedef.value.trim();
       const miktar = val ? Number(val) : 0;
       const svc = STATE.donem.services.find(s => s.id === sid);
@@ -1420,8 +1710,8 @@ function renderMatrix() {
         // Tam tabloyu yeniden çizmek yerine yalnızca bu hücre/satır ve toplamlar güncellenir.
         const row = (STATE.lastRender.rows || []).find(r => r.m.key === key);
         if (row) {
-          row.vals[sid] = miktar;
-          row.total = svcCols.reduce((a, s) => a + (row.vals[s.id] || 0), 0);
+          row.vals[kol.id] = miktar;
+          row.total = kolonlar.reduce((a, k) => a + (row.vals[k.id] || 0), 0);
           if (miktar > 0) row.info[sid] = { miktar, tarih };
           else delete row.info[sid];
 
@@ -1481,6 +1771,8 @@ $('clearColFiltersBtn').onclick = () => {
   renderMatrix();
   toast('Sütun filtreleri temizlendi');
 };
+
+initGorunum();
 
 $('exportXlsxBtn').onclick = () => {
   exportMatrixXlsx().catch(e => alert('Excel oluşturulamadı: ' + (e && e.message ? e.message : e)));
