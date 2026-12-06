@@ -308,6 +308,7 @@ function renderGenelLinks() {
     return `<div class="svc-list-item">
       <span class="name" title="${esc(l.ad || kod)}">${esc(l.ad || kod)}${pin}${l.aktif === false ? ' <i style="color:#b91c1c;font-style:normal;">(kapalı)</i>' : ''}</span>
       <span class="genel-sure ${sure.sinif}" title="${esc(l.bitis ? 'Bitiş: ' + fmtTs(l.bitis) : 'Süre sınırı yok')}">${esc(sure.metin)}</span>
+      <span class="br"></span>
       <span class="lists ${kisi ? '' : 'tek'}" title="${kisi} kişi">👥 ${kisi}</span>
       <span class="url" title="${esc(url)}">${esc(url)}</span>
       <button class="btn btn-sm btn-gray" data-kisiler="${esc(kod)}" title="Kişileri yönet">👥</button>
@@ -1101,6 +1102,7 @@ function renderServices() {
     return `<div class="svc-list-item">
       <span class="name">${nm ? esc(nm) : '<i style="color:#b91c1c;">(adı boş)</i>'}</span>
       <span class="genel-sure ${sure.sinif}" title="${esc(sureBaslik)}">${esc(sure.metin)}</span>
+      <span class="br"></span>
       <span class="lists ${listeler.length > 1 ? '' : 'tek'}" title="${esc(adlar.join(' · '))}">📚 ${listeler.length} liste</span>
       <span class="url" title="${esc(url)}">${esc(url)}</span>
       <button class="btn btn-sm btn-gray" data-rename="${esc(s.id)}" title="Adı düzenle">✏️</button>
