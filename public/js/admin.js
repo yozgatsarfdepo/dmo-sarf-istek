@@ -1403,11 +1403,13 @@ function thSort(key, label, extra) {
   return `<th class="sortable" data-sort="${esc(key)}" style="${extra || ''}">${label} <span class="sort-ind">${sortIndicator(key)}</span></th>`;
 }
 
-// Sütun genişlikleri: TOPLAM sabit ve sağda kalır, servis sütunları daralır,
-// kalan alan malzeme adına (Tanım) verilir.
+// Sütun genişlikleri: TOPLAM sabit ve sağda kalır, kalan alan Malzeme Tanımı'na
+// verilir. ÖNEMLİ: servis/kişi sayısı arttıkça sütunlar KÜÇÜLTÜLMEZ; önemli
+// sütunlar (Tanım, Taşınır Kodu) okunabilir genişlikte kalır ve tablo yatay
+// kaydırılır. Böylece 10 kişi eklendiğinde malzeme adı 200 px'e sıkışmaz.
 const COL_W = {
   sut: 88, tasinir: 112, smt: 84, sart: 72, total: 96,
-  svcMin: 64, svcMax: 148, tanimMin: 220, tanimMax: 780
+  svcMin: 84, svcMax: 148, tanimMin: 340, tanimMax: 780
 };
 
 // Ölçülen maliyet: bu fonksiyon her çağrıldığında tablo yeniden dizilir
@@ -1425,26 +1427,51 @@ function applyColWidths(svcCount) {
   const fixed = COL_W.sut + COL_W.tasinir + COL_W.smt + COL_W.sart + COL_W.total;
   const spare = Math.max(0, avail - fixed);
 
-  let svcW = COL_W.svcMin;
-  if (svcCount > 0) {
-    const tanimTarget = Math.max(COL_W.tanimMin, Math.min(COL_W.tanimMax, Math.floor(spare * 0.55)));
-    svcW = Math.floor((spare - tanimTarget) / svcCount);
-    svcW = Math.max(COL_W.svcMin, Math.min(COL_W.svcMax, svcW));
-  }
+  // Öncelik sırası: önce Malzeme Tanımı okunabilir olsun, sonra servis adları,
+  // artan yine Tanım'a. Servis sayısı arttıkça hiçbir sütun bunların altına
+  // inmez; sığmayan kısım yatay kaydırmaya bırakılır.
+  let tanimW = COL_W.tanimMin;
+  let svcW = svcCount > 0 ? COL_W.svcMin : 0;
+  let kalan = spare - (tanimW + svcW * svcCount);
 
-  const tanimW = Math.max(COL_W.tanimMin, spare - svcW * svcCount);
+  if (kalan > 0) {
+    // 1) Tanım → okunaklı hedef (420 px)
+    const adim1 = Math.min(kalan, 420 - tanimW);
+    tanimW += adim1;
+    kalan -= adim1;
+  }
+  if (kalan > 0 && svcCount > 0) {
+    // 2) Servisler → isim sığsın (120 px)
+    const adim2 = Math.min(Math.floor(kalan / svcCount), 120 - svcW);
+    if (adim2 > 0) { svcW += adim2; kalan -= adim2 * svcCount; }
+  }
+  if (kalan > 0) {
+    // 3) Artan → Tanım (en fazla 780 px)
+    const adim3 = Math.min(kalan, COL_W.tanimMax - tanimW);
+    tanimW += adim3;
+    kalan -= adim3;
+  }
+  if (kalan > 0 && svcCount > 0) {
+    // 4) Tanım sınıra ulaştıysa artan servislere (en fazla 148 px)
+    const adim4 = Math.min(Math.floor(kalan / svcCount), COL_W.svcMax - svcW);
+    if (adim4 > 0) svcW += adim4;
+  }
 
   const widths = [COL_W.sut, COL_W.tasinir, tanimW, COL_W.smt, COL_W.sart];
   for (let i = 0; i < svcCount; i++) widths.push(svcW);
   widths.push(COL_W.total);
 
+  // Sığmayan kısmı gizlemek yerine yatay kaydırma çubuğu görünür.
   const yuvarlak = widths.map(w => Math.round(w));
+  const toplam = yuvarlak.reduce((a, b) => a + b, 0);
+  wrap.classList.toggle('yatay-kaydirma', toplam > avail + 1);
+
   const imza = svcCount + '|' + avail + '|' + yuvarlak.join(',');
   if (imza === _colImza) return; // sonuç aynı: reflow tetiklemeye gerek yok
   _colImza = imza;
 
   cols.innerHTML = yuvarlak.map(w => `<col style="width:${w}px">`).join('');
-  table.style.minWidth = yuvarlak.reduce((a, b) => a + b, 0) + 'px';
+  table.style.minWidth = toplam + 'px';
 }
 
 // Aynı karede birden çok tetikleme olursa: imza koruması sayesinde ikinci

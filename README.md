@@ -620,15 +620,22 @@ engellenirse sırayla şunlar denenebilir:
   veya **Ctrl+B** ile gizlenip gösterilir; tercih tarayıcıda hatırlanır (`localStorage`).
   Menü gizliyken düğme **» Menüyü göster** olur (dar ekranda yalnız `»` simgesi görünür).
 - **Menü gizlenince** kazanılan genişlik doğrudan **Malzeme Tanımı sütununa** eklenir
-  (1440 px ekranda ölçülen: tablo 1.067 px → 1.401 px, Tanım sütunu 339 px → 653 px).
+  (1440 px ekranda ölçülen: tablo 1.067 px → 1.401 px, Tanım sütunu 421 px → 709 px).
   Görünüm seçici (servis / branş / kişi) açıksa sütun genişlikleri ekrandaki kolon sayısına
   göre yeniden hesaplanır.
 - Menü gizliyken henüz dönem seçilmemişse boş ekranda **☰ Menüyü göster** düğmesi çıkar
   (yanlışlıkla kapalı kalan menüde kaybolmamak için).
 - Sağ panel: seçili dönemin istek tablosu (başlık + filtre satırı yapışkan).
-- **TOPLAM sütunu 96 px sabittir ve sağ kenara yapışıktır.** Servis eklendikçe servis sütunları
-  önce daralır (en az 64 px), yer bitince tablo yatay kayar; TOPLAM her zaman sağda görünür.
-  Sol taraftaki **SutKodu** sütunu da sola yapışıktır.
+- **Önemli sütunlar daraltılmaz, tablo yatay kaydırılır.** Malzeme Tanımı en az **340 px**
+  (yer varsa 780 px'e kadar genişler), her servis/kişi sütunu en az **84 px** (yer varsa 148 px).
+  SutKodu 88, Taşınır Kodu 112, SMT 84, Şartname 72, TOPLAM 96 px **sabittir**.
+  Servis veya kişi eklendikçe bu genişliklerin altına inilmez; bunun yerine **yatay kaydırma
+  çubuğu** belirir (belirgin, kalın) ve tablo sağa kaydırılır.
+  Ölçülen (menü açık, 1.067 px): 2 servis → Tanım 421 px + servis 97 px (sığıyor) ·
+  4 servis → Tanım 340 + servis 84 + 56 px kaydırma ·
+  10 servis → Tanım 340 + servis 84 + 560 px kaydırma (eskiden Tanım 220 px'e düşüyordu).
+- **SutKodu sola, TOPLAM sağa yapışıktır**; yatay kaydırma sırasında ikisi de görünür kalır
+  (ölçüldü: 560 px kaydırmada bile konumları değişmedi).
 - Servis adına tıklayınca o servisin linki görünür; 📋 ile kopyalanır.
 - **Aramalar** (malzeme arama kutusu ve şartname arama) **büyük/küçük harf ve Türkçe karakter
   duyarsızdır**: `ENJEKTOR` = `enjektör` = `Enjektör`, `sargi` = `Sargı`, `cozelti` = `ÇÖZELTİ`.
