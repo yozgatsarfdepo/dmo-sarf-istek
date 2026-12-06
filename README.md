@@ -1,9 +1,9 @@
-# A Grubu Tıbbi Sarf Malzeme İstek Sistemi — Firebase + Render
+# A Grubu Tıbbi Sarf Malzeme İstek Sistemi — Firebase
 
-Google Apps Script + Google Sheets sürümünün (yavaş kalan) yerine geçen, **Firebase (Firestore + Auth)** üzerinde çalışan ve **Render**'da statik site olarak yayınlanan sürüm
-(yayın adresi: **https://dmo-sarf-istek.onrender.com**).
+Google Apps Script + Google Sheets sürümünün (yavaş kalan) yerine geçen, **Firebase (Firestore + Auth + Hosting)** üzerinde çalışan sürüm
+(yayın adresi: **https://dmo-sarf-ist.web.app**).
 
-- Sayfalar anında açılır (statik HTML/CSS/JS, CDN üzerinden dağıtım).
+- Sayfalar anında açılır (statik HTML/CSS/JS, Google CDN üzerinden dağıtım).
 - Veriler Firestore'da tutulur; Google Sheets'in satır satır okuma yavaşlığı yoktur.
 - Servis portalı **gerçek zamanlı** çalışır: yönetici bir miktarı değiştirdiğinde portal kendini günceller.
 - Yönetici girişi Firebase Authentication (e-posta/şifre) ile korunur.
@@ -16,7 +16,7 @@ Google Apps Script + Google Sheets sürümünün (yavaş kalan) yerine geçen, *
 ## 1. Dosya yapısı
 
 ```
-public/                     → Yayınlanan klasör (Render'da Publish Directory)
+public/                     → Yayınlanan klasör (Firebase Hosting "public")
   index.html                → Admin paneli
   service.html              → Servis portalı
   genel.html                → Genel link (personel) girişi
@@ -36,7 +36,9 @@ public/                     → Yayınlanan klasör (Render'da Publish Directory
   vendor/xlsx-0.18.5.full.min.js → Excel kütüphanesi (yalnızca gerektiğinde yüklenir)
 functions/s/[[token]].js    → (yalnızca Cloudflare) /s/<token> kısa linki
 firestore.rules             → ⚠️ Yönetici e-postanızı buraya yazacaksınız
-firebase.json / .firebaserc → Kural dağıtımı için
+firebase.json               → Hosting yönlendirmeleri + başlıklar + kural dağıtımı
+.firebaserc                 → Varsayılan proje (dmo-sarf-ist)
+.github/workflows/firebase-hosting.yml → push'ta otomatik yayın (isteğe bağlı)
 netlify.toml                → (eski) Netlify yapılandırması, arşiv
 legacy-apps-script/         → Eski Google Apps Script sürümü (arşiv)
   Yonlendirme.gs            → Eski ?token= linklerini portala yönlendirir
@@ -287,40 +289,55 @@ veya tek dosya bazında: `git checkout v2.2-kisi-oncesi -- public/js/admin.js`
 
 ---
 
-## 3. Yayınlama (GitHub → Render)
+## 3. Yayınlama (Firebase Hosting)
 
-Site **https://dmo-sarf-istek.onrender.com** adresinde yayınlanır (statik site, build adımı yok).
-`public/` klasörü doğrudan yayınlanır.
+Site **https://dmo-sarf-ist.web.app** adresinde yayınlanır (statik site, build adımı yok).
+`public/` klasörü doğrudan yayınlanır; yönlendirmeler [firebase.json](firebase.json) içindedir.
 
-### A) Git üzerinden (mevcut kurulum)
+> **Neden Firebase Hosting?** Kurum ağı `*.onrender.com` adreslerini engelliyor.
+> Firebase Hosting, uygulamanın zaten kullandığı **Google/Firebase altyapısının** parçasıdır;
+> ek hesap veya ödeme gerekmez, alan adı `*.web.app` olur. Veritabanı (Firestore) aynı kalır —
+> yalnızca sitenin dosyaları nereden sunulduğu değişir.
 
-1. Depoyu GitHub'da güncel tutun (`git push origin main`).
-2. Render → **New → Static Site** → GitHub deposunu seçin.
-3. Ayarlar:
-   - **Build Command:** (boş bırakın)
-   - **Publish Directory:** `public`
-   - **Auto-Deploy:** On (main dalına push'ta yeniden yayınlar)
-4. **Create Static Site**.
-
-> Render, Cloudflare'deki `_redirects` / `_headers` dosyalarını okumaz; bu dosyalar
-> depoda zararsız biçimde durur. `functions/` klasörü de yalnızca Cloudflare içindir.
-> Render'da hem `/service` hem `/service.html` çalışır ve sorgu parametreleri korunur.
-
-### B) Komut satırından (alternatif)
+### A) İlk kurulum — kendi bilgisayarınızdan (2 komut)
 
 ```powershell
-npx --yes wrangler login
-npm run deploy:cf        # (yalnızca Cloudflare kullanılıyorsa)
+npx --yes firebase-tools login          # bir kez: tarayıcıda Google hesabınızla onaylayın
+npm run deploy:hosting                  # public/ klasörünü yayınlar
 ```
 
-Yayın adresi: **https://dmo-sarf-istek.onrender.com**
+Kuralları da birlikte göndermek isterseniz: `npm run deploy`
+(`hosting` + `firestore:rules` + `firestore:indexes`).
+
+Yayın adresi: **https://dmo-sarf-ist.web.app**
+
+### B) GitHub'dan otomatik yayın (Render gibi, isteğe bağlı)
+
+Depoya eklenen [.github/workflows/firebase-hosting.yml](.github/workflows/firebase-hosting.yml)
+main dalına yapılan her push'ta siteyi yeniden yayınlar. Tek seferlik kurulum:
+
+1. Firebase Console → ⚙️ **Proje ayarları** → **Hizmet hesapları** → *Yeni özel anahtar oluştur*
+   (JSON dosyası iner).
+2. GitHub → **Settings → Secrets and variables → Actions → New repository secret**
+   - Ad: **`FIREBASE_SERVICE_ACCOUNT`**
+   - Değer: indirdiğiniz JSON dosyasının **tam içeriği**
+3. Secret eklendikten sonra **Actions** sekmesinden `Firebase Hosting` iş akışını çalıştırın
+   (veya main'e bir push yapın).
+
+> Secret tanımlı değilse iş akışı hata vermez; yalnızca "yayın atlandı" uyarısı yazar.
+
+### C) Render (yedek / alternatif)
+
+Render kurulumu kaldırılmadı; kurum ağı dışından erişim veya geri dönüş için durabilir
+(**https://dmo-sarf-istek.onrender.com**, Publish Directory: `public`, Build Command: boş).
+
 
 > **Servis linkleri her zaman yayın adresini gösterir.** Adres
 > `public/js/firebase-config.js` içindeki **`PORTAL_BASE_URL`** değerinde sabitlidir
-> (`https://dmo-sarf-istek.onrender.com/service.html?token={token}`). Bu sayede admin paneli
+> (`https://dmo-sarf-ist.web.app/service?token={token}`). Bu sayede admin paneli
 > `localhost`'tan veya bir önizleme adresinden açılsa bile üretilen/kopyalanan linkler
 > canlı siteyi gösterir. **Genel link** adresi de aynı değerden türetilir:
-> `https://dmo-sarf-istek.onrender.com/genel?kod={kod}`.
+> `https://dmo-sarf-ist.web.app/genel?kod={kod}`.
 
 ### 3.1 Servis linkleri (`PORTAL_BASE_URL`)
 
@@ -328,31 +345,35 @@ Servis linklerinin adresi `public/js/firebase-config.js` içindeki **`PORTAL_BAS
 değerinde sabitlidir:
 
 ```js
-export const PORTAL_BASE_URL = 'https://dmo-sarf-istek.onrender.com/service.html?token={token}';
+export const PORTAL_BASE_URL = 'https://dmo-sarf-ist.web.app/service?token={token}';
 ```
 
 Üretilen link:
 
 ```
-https://dmo-sarf-istek.onrender.com/service.html?token=<token>
+https://dmo-sarf-ist.web.app/service?token=<token>
 ```
+
+Her iki biçim de çalışır (firebase.json `rewrites`):
+
+| Adres | Sonuç |
+|---|---|
+| `/service?token=<token>` | Service portalı |
+| `/service.html?token=<token>` | Service portalı (birebir aynı dosya) |
+| `/s/<token>` | Service portalı — kısa link, `functions/` gerekmez |
+| `/genel?kod=<kod>` | Personel girişi |
+| `/` | Admin paneli |
 
 > **Neden `?token=`?** Token'ı adres yoluna gömmek yerine sorgu parametresi kullanmak,
 > `.html` uzantılı adreslerde ve olası yönlendirmelerde kodun kaybolmasını önler. Sorgu
-> biçimi her sunucuda (Render, Cloudflare, Netlify, yerel önizleme) sorunsuz çalışır.
+> biçimi her sunucuda (Firebase, Render, Netlify, yerel önizleme) sorunsuz çalışır.
 
-Kısa `/s/<token>` biçimi yalnızca **Cloudflare** kullanılıyorsa mümkündür; bunun için
-[functions/s/[[token]].js](functions/s/[[token]].js) fonksiyonu dağıtılmalı (`npm run deploy:cf`
-bunu dahil eder) ve `PORTAL_BASE_URL` şöyle olmalıdır:
+`npm run emulators` ile yönlendirmeleri **internete çıkmadan** yerelde deneyebilirsiniz
+(`http://127.0.0.1:5000`).
 
-```js
-export const PORTAL_BASE_URL = 'https://<site>/s/{token}';
-```
-
-> **Render'da `/s/<token>` çalışmaz** (sorgu parametresi biçimini kullanın).
-
-Site adresiniz değişirse yalnızca bu satırı güncelleyip yeniden yayınlayın. Boş bırakılırsa
-linkler sayfanın açıldığı adresten üretilir.
+> **`/s/<token>` biçimi** Firebase Hosting ve Cloudflare'de çalışır; Render'da çalışmaz.
+> Yayın adresi değişirse yalnızca `PORTAL_BASE_URL` satırını güncelleyip yeniden yayınlayın.
+> Boş bırakılırsa linkler sayfanın açıldığı adresten üretilir.
 
 > Not: Servis kartında link adresini değiştiren bir arayüz **yoktur**; tek kaynak bu satırdır.
 >
@@ -364,10 +385,32 @@ linkler sayfanın açıldığı adresten üretilir.
 ### Yerel önizleme
 
 ```powershell
-npm run dev      # http://localhost:5173
+npm run dev          # http://localhost:5173  (basit statik sunucu)
+npm run emulators    # http://127.0.0.1:5000   (Firebase yönlendirmeleri dahil)
 ```
 
+`npm run emulators` gerçek yayın davranışını taklit eder (`/service`, `/genel`, `/s/<token>`),
+internet bağlantısı ve giriş gerektirmez.
+
 Firebase Authentication, `localhost` alan adına izin verir; ek ayar gerekmez.
+`dmo-sarf-ist.web.app` ve `dmo-sarf-ist.firebaseapp.com` de yetkili alan adları listesinde
+hazır gelir — yeni alan adı eklerseniz **Authentication → Settings → Authorized domains**
+listesine eklemeyi unutmayın.
+
+### Kurum ağı bir alan adını engelliyorsa
+
+Siteyi **Firebase Hosting**'e taşımak `*.onrender.com` engelini aşar. Yine de erişim
+engellenirse sırayla şunlar denenebilir:
+
+| Seçenek | Yapılan | Sonuç adres |
+|---|---|---|
+| Firebase Hosting (mevcut) | `npm run deploy:hosting` | `https://dmo-sarf-ist.web.app` |
+| Kendi alan adınız | Firebase Hosting → **Add custom domain** (+DNS kaydı) | `https://sarf.kurumadresiniz.com` |
+| GitHub Pages | Depo → Settings → Pages (kök yol gerekir, `public/` alt klasör) | `https://yozgatsarfdepo.github.io/...` |
+
+> Alan adı engellemesi **tarayıcı tarafında** da olabilir: sayfa hiç açılmıyorsa
+> "engelli/blocked" uyarısı görürsünüz. Veritabanı çağrıları `firestore.googleapis.com`
+> adresine gider; Google alan adları kurum ağlarında genelde açıktır.
 
 ---
 
@@ -392,7 +435,7 @@ Firebase Authentication, `localhost` alan adına izin verir; ek ayar gerekmez.
 4. **Servis Ekle** — servis adını yazın, altındaki **"Link hangi listelerde geçerli olsun?"**
    kutucuklarından bu servisin göreceği listeleri işaretleyin (**açık liste varsayılan olarak seçilidir**).
    Tek bir link üretilir ve **işaretlenen tüm listelerde geçerlidir**; her liste için ayrı link gerekmez.
-   Linkler `https://dmo-sarf-istek.onrender.com/service.html?token=<token>` biçimindedir ve adres
+   Linkler `https://dmo-sarf-ist.web.app/service?token=<token>` biçimindedir ve adres
    [firebase-config.js](public/js/firebase-config.js) içindeki `PORTAL_BASE_URL` ile sabittir.
    - Servis listesinde her satırda **📚 N liste** rozeti görünür (üzerine gelince liste adları).
    - **📚 düğmesi** ile servisin gördüğü listeler sonradan değiştirilebilir; **link aynı kalır**,

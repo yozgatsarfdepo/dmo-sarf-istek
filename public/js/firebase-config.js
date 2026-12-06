@@ -21,15 +21,20 @@ export function isFirebaseConfigured() {
 export const APP_TITLE = 'A Grubu Tıbbi Sarf Malzeme İstek Sistemi';
 
 // Servis portalı linklerinin adresi.
-// Yayınlanan site (Render):  https://dmo-sarf-istek.onrender.com
+// Yayınlanan site (Firebase Hosting):  https://dmo-sarf-ist.web.app
+// Yedek/alternatif yayın (Render):     https://dmo-sarf-istek.onrender.com
 //
 // Linkler her zaman bu sabit adrese göre üretilir; panel localhost'tan veya
 // önizleme adresinden açılsa bile paylaşılan link canlı siteyi gösterir.
-//   https://dmo-sarf-istek.onrender.com/service.html?token=<token>
+//   https://dmo-sarf-ist.web.app/service?token=<token>
 //
 // Genel (personel) link adresi de bu değerden türetilir:
-//   https://dmo-sarf-istek.onrender.com/genel?kod=<kod>
+//   https://dmo-sarf-ist.web.app/genel?kod=<kod>
 //
-// "/s/<token>" kısa biçimi yalnızca Cloudflare kullanılıyorsa mümkündür
-// (functions/s/[[token]].js). Render'da sorgu biçimini kullanın.
-export const PORTAL_BASE_URL = 'https://dmo-sarf-istek.onrender.com/service.html?token={token}';
+// Firebase Hosting, firebase.json içindeki rewrites sayesinde /service, /genel
+// ve /s/<token> adreslerini .html dosyalarına yönlendirir; sorgu parametreleri
+// korunur. Yani hem /service?token=… hem /s/<token> biçimi çalışır.
+//
+// Render'a geri dönmek isterseniz bu satırı şu hale getirip yeniden yayınlayın:
+//   https://dmo-sarf-istek.onrender.com/service.html?token={token}
+export const PORTAL_BASE_URL = 'https://dmo-sarf-ist.web.app/service?token={token}';

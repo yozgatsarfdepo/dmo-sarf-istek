@@ -9,7 +9,7 @@
 // KURULUM
 // 1) Apps Script projesini açın (eski Google Sheets sürümü).
 // 2) Bu dosyayı "Yonlendirme.gs" adıyla ekleyin, PORTAL_ORIGIN'i kendi
-//    site adresinizle değiştirin (Cloudflare Pages).
+//    site adresinizle değiştirin (ör. dmo-sarf-ist.web.app).
 // 3) Aynı projede eski code.gs dosyasındaki doGet fonksiyonunu silin
 //    (aynı isimde iki fonksiyon olamaz) veya içeriğini bu dosyadakiyle değiştirin.
 // 4) Dağıt → Dağıtımları yönet → mevcut dağıtımı düzenle →
@@ -19,7 +19,7 @@
 // NOT: Bu dosya veri okumaz/yazmaz. Google Sheets artık kullanılmaz;
 //      tüm veriler Firebase'de tutulur.
 
-var PORTAL_ORIGIN = 'dmo-sarf-istek.onrender.com';
+var PORTAL_ORIGIN = 'dmo-sarf-ist.web.app';
 
 function doGet(e) {
   var p = (e && e.parameter) || {};

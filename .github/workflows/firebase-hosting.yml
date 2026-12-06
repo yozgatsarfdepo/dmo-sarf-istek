@@ -1,0 +1,47 @@
+# Firebase Hosting'e otomatik yayın (Render yerine).
+#
+# Gereken tek şey: GitHub deposunda FIREBASE_SERVICE_ACCOUNT adlı secret.
+#   1) Firebase Console → ⚙️ Proje ayarları → Hizmet hesapları
+#   2) "Yeni özel anahtar oluştur" → JSON dosyası iner
+#   3) GitHub → Settings → Secrets and variables → Actions → New repository secret
+#      Ad: FIREBASE_SERVICE_ACCOUNT   Değer: JSON dosyasının TAM içeriği
+#
+# Secret yoksa iş akışı hata vermez, deploy adımını atlar (sadece uyarı yazar).
+# Secret eklendiğinde main dalına yapılan her push otomatik yayınlanır.
+name: Firebase Hosting
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  checks: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Secret var mi?
+        id: creds
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -n "$SA" ]; then
+            echo "var=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "var=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::FIREBASE_SERVICE_ACCOUNT secret tanimli degil - yayin atlandi."
+          fi
+
+      - name: Firebase Hosting'e yayinla
+        if: steps.creds.outputs.var == 'true'
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          channelId: live
+          projectId: dmo-sarf-ist
