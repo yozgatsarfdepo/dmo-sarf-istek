@@ -1316,7 +1316,12 @@ function collectRequests(snaps, services, donemId) {
       if (!requests[key]) requests[key] = {};
       requests[key][svc.id] = miktar;
       if (!requestInfo[key]) requestInfo[key] = {};
-      requestInfo[key][svc.id] = { miktar, tarih: rec.tarih || '', y: rec.y === true };
+      requestInfo[key][svc.id] = {
+        miktar,
+        tarih: rec.tarih || '',
+        y: rec.y === true,
+        e: rec.e === undefined || rec.e === null ? null : Number(rec.e)
+      };
     });
   });
   return { requests, requestInfo };
@@ -1364,8 +1369,13 @@ async function yazTalep(token, donemId, materialKey, miktar, opts = {}) {
     delete dilim[String(materialKey)];
   } else {
     const kayit = { miktar: Number(miktar), tarih: nowIso() };
-    // Kısa alan: 3-5 bayt. "yönetici belirledi" anlamına gelir.
-    if (opts.yonetici) kayit.y = true;
+    // Kısa alanlar: "yönetici belirledi" işareti + önceki değer (kaçtan kaça).
+    // Toplam maliyet ~8 bayt; servis kendi miktarını yazınca ikisi de silinir.
+    if (opts.yonetici) {
+      kayit.y = true;
+      const eski = Number(opts.eski);
+      if (Number.isFinite(eski) && eski >= 0) kayit.e = eski;
+    }
     dilim[String(materialKey)] = kayit;
   }
 

@@ -70,25 +70,32 @@ dönemin açılışı **0,4 sn**'ye iner. Silmek isterseniz taşıma tamamlandı
 
 Yönetici bir servisin/kışının miktarını elle değiştirdiğinde bunu ayırt etmek için:
 
-- **Tabloda:** hücre hafif turuncuya boyanır, solunda ince şerit çıkar, zaman damgası
-  `👤🕒 07.12.2026 01:05` biçiminde ve **kalın** gösterilir. Üzerine gelince
-  "Yönetici belirledi" ipucu okunur.
+- **Tabloda:** hücre hafif turuncuya boyanır, solunda ince şerit çıkar ve **kaçtan kaça
+  değiştiği** yazılır: `👤 5 → 12 · 07.12.2026 01:05`. Üzerine gelince
+  "Yönetici belirledi: 5 → 12" ipucu okunur.
+- **Portalda (✅ İsteklerim):** malzeme adının altında turuncu not:
+  `👤 yönetici belirledi · önce 5` — ipucunda `Yönetici bu miktarı 5 → 12 olarak değiştirdi`.
+  Servis böylece miktarının kendiliğinden değişmediğini görür.
 - **Günlükte (`📜 Günlük`):** işlem adı **"Yönetici belirledi"** / **"Yönetici sildi"** olarak
-  yazılır ve satır turuncu vurgulanır. Servisin kendi girdiği değişiklikler "Güncellendi" kalır.
+  yazılır, satır turuncu vurgulanır; ayrıntıda `0 → 5`, `5 → 12` gibi değişim durur.
+  Servisin kendi girdiği değişiklikler "Güncellendi" kalır.
 - **Servis kendi miktarını girdiğinde işaret kendiliğinden kalkar** (servis düzeltmeyi görmüş olur).
 
-**Maliyet:** işaret, istek kaydına eklenen tek bir kısa alandır (`y: true`) → **3–5 bayt**.
-Ölçülen: 1 istek kaydı = 140 bayt; işaret ~%3 artırır. Geçmiş tutulmaz.
-Karşılaştırma: dönem malzeme listesi 1,2 MB — 1.000 işaretli hücre toplam ~4 KB,
-yani indirmenin **%0,3'ü**. Renklendirme tamamen CSS'tir, veri eklemez.
+**Maliyet:** işaret + önceki değer, istek kaydına eklenen iki kısa alandır
+(`y: true`, `e: 5`) → **~8 bayt**. Ölçülen: 1 istek kaydı = 140 bayt; ≈%6 artış. Geçmiş tutulmaz.
+Karşılaştırma: dönem malzeme listesi 1,2 MB — 1.000 işaretli hücre toplam ~8 KB,
+yani indirmenin **%0,6'sı**. Renklendirme tamamen CSS'tir, veri eklemez.
 
 ```
 istekler: {
   donemId: {
-    "150-03-03-270019097": { miktar: 12, tarih: "2026-12-06T22:05:05.454Z", y: true }
+    // yönetici 5 → 12 yaptı
+    "150-03-03-270019097": { miktar: 12, tarih: "2026-12-06T22:05:05.454Z", y: true, e: 5 }
   }
 }
 ```
+
+> Eski kayıtlarda `e` alanı yoktur; onlarda yalnızca `👤🕒 saat` gösterilir, hata vermez.
 
 ### Şartname ekranı (ayrı pencere)
 

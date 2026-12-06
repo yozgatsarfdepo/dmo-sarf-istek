@@ -85,7 +85,12 @@ function applyPublicData(pub, donemId) {
     if (!requests[key]) requests[key] = {};
     requests[key][sid] = miktar;
     if (!requestInfo[key]) requestInfo[key] = {};
-    requestInfo[key][sid] = { miktar, tarih: rec.tarih || '' };
+    requestInfo[key][sid] = {
+      miktar,
+      tarih: rec.tarih || '',
+      y: rec.y === true,
+      e: rec.e === undefined || rec.e === null ? null : Number(rec.e)
+    };
   });
 
   STATE.requests = requests;
@@ -448,7 +453,7 @@ function renderMy() {
     const v = STATE.requests[m.key] ? STATE.requests[m.key][STATE.selectedServiceId] : undefined;
     if (!v) continue;
     const rec = STATE.requestInfo[m.key] ? STATE.requestInfo[m.key][STATE.selectedServiceId] : null;
-    rows.push({ ...m, miktar: Number(v), tarih: rec ? rec.tarih : '' });
+    rows.push({ ...m, miktar: Number(v), tarih: rec ? rec.tarih : '', y: !!(rec && rec.y), e: rec ? rec.e : null });
   }
 
   rows.forEach(r => {
@@ -462,8 +467,7 @@ function renderMy() {
       <td>${i}</td>
       <td class="kod-cell" title="${kodTitle(r.sutKodu)}">${kodHucre(r.sutKodu)}</td>
       <td class="kod-cell" title="${kodTitle(r.tasinirKodu)}">${kodHucre(r.tasinirKodu)}</td>
-      <td title="${esc(r.tanim)}">${esc(r.tanim)}</td>
-      <td style="text-align:right; font-variant-numeric:tabular-nums; font-weight:600;">${fmt(r.miktar)}</td>
+      <td title="${esc(r.tanim)}">${esc(r.tanim)}${r.y ? `<div class="kisi-not" title="Yönetici bu miktarı ${r.e === null || r.e === undefined ? 'belirledi' : fmt(r.e) + ' → ' + fmt(r.miktar) + ' olarak değiştirdi'}">👤 yönetici belirledi${r.e === null || r.e === undefined ? '' : ` · önce ${fmt(r.e)}`}</div>` : ''}</td>      <td style="text-align:right; font-variant-numeric:tabular-nums; font-weight:600;">${fmt(r.miktar)}</td>
       <td style="font-size:11px; white-space:nowrap;">${esc(fmtTs(r.tarih))}</td>
       <td class="no-print" style="text-align:center; white-space:nowrap;">${islemHucre}</td>
     </tr>`;

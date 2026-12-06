@@ -1774,13 +1774,19 @@ function renderMatrix() {
       // Yönetici işareti: bu hücreyi servis değil yönetici belirledi.
       // Servis kendi miktarını girince işaret kendiliğinden kalkar.
       const yonetici = !!(rec && rec.y);
+      const eskiDeger = yonetici && rec.e !== null && rec.e !== undefined ? fmt(rec.e) : '';
+      // Eski değer kaydedilmemiş eski kayıtlarda yalnızca işaret + saat gösterilir.
+      const degisim = yonetici && eskiDeger ? `${eskiDeger} → ${fmt(v || 0)}` : '';
       const ipucu = [
         tsEsc ? 'Son kayıt: ' + tsEsc : '',
-        yonetici ? 'Yönetici belirledi (servis değiştirirse işaret kalkar)' : ''
+        yonetici ? `Yönetici belirledi${eskiDeger ? `: ${eskiDeger} → ${fmt(v || 0)}` : ''} (servis değiştirirse işaret kalkar)` : ''
       ].filter(Boolean).join(' · ');
+      const etiket = yonetici
+        ? (degisim ? `👤 ${degisim}${tsEsc ? ` · ${tsEsc}` : ''}` : (tsEsc ? `👤🕒 ${tsEsc}` : '👤'))
+        : (tsEsc ? `🕒 ${tsEsc}` : '');
       cells += `<td class="hucre${yonetici ? ' yonetici' : ''}" style="text-align:center;">
         <input type="number" min="0" class="amount-input" data-key="${esc(m.key)}" data-col="${esc(kol.id)}" value="${v || ''}" title="${esc(ipucu)}">
-        ${tsEsc ? `<div class="cell-ts" title="${esc(ipucu)}">${yonetici ? '👤🕒' : '🕒'} ${tsEsc}</div>` : ''}
+        ${etiket ? `<div class="cell-ts" title="${esc(ipucu)}">${esc(etiket)}</div>` : ''}
       </td>`;
     }
     const sartBtn = m.smtKodu
@@ -1842,13 +1848,13 @@ function renderMatrix() {
       try {
         let tarih = '';
         if (miktar > 0) {
-          // opts.yonetici → hücrede "yönetici belirledi" işareti kalır (kısa alan).
-          const res = await api.saveRequestByToken(svc.token, STATE.activeDonemId, key, miktar, { yonetici: true });
+          // opts: yönetici işareti + önceki değer (kaçtan kaça) saklanır.
+          const res = await api.saveRequestByToken(svc.token, STATE.activeDonemId, key, miktar, { yonetici: true, eski });
           tarih = (res && res.tarih) || new Date().toISOString();
           STATE.donem.requests[key] = STATE.donem.requests[key] || {};
           STATE.donem.requests[key][sid] = miktar;
           STATE.donem.requestInfo[key] = STATE.donem.requestInfo[key] || {};
-          STATE.donem.requestInfo[key][sid] = { miktar, tarih, y: true };
+          STATE.donem.requestInfo[key][sid] = { miktar, tarih, y: true, e: eski };
         } else {
           await api.deleteRequestByToken(svc.token, STATE.activeDonemId, key);
           if (STATE.donem.requests[key]) delete STATE.donem.requests[key][sid];
@@ -1867,7 +1873,6 @@ function renderMatrix() {
           const totalTd = tr ? tr.querySelector('.row-total') : null;
           if (totalTd) totalTd.textContent = row.total ? fmt(row.total) : '';
         }
-        hedef.title = miktar > 0 && tarih ? 'Son kayıt: ' + tsKisa(tarih) : '';
         hedef.value = miktar > 0 ? String(miktar) : '';
         // Hücre işaretini anında güncelle (tablo yeniden çizilmez).
         const td = hedef.closest('td');
@@ -1876,15 +1881,19 @@ function renderMatrix() {
           let tsDiv = td.querySelector('.cell-ts');
           if (miktar > 0 && tarih) {
             const metin = tsKisa(tarih);
+            const degisim = `${fmt(eski)} → ${fmt(miktar)}`;
             if (!tsDiv) {
               tsDiv = document.createElement('div');
               tsDiv.className = 'cell-ts';
               td.appendChild(tsDiv);
             }
-            tsDiv.textContent = '👤🕒 ' + metin;
-            tsDiv.title = 'Yönetici belirledi · ' + metin;
+            // "👤 5 → 12 · 07.12.2026 01:05"
+            tsDiv.textContent = `👤 ${degisim} · ${metin}`;
+            tsDiv.title = `Yönetici belirledi: ${degisim} · ${metin}`;
+            hedef.title = tsDiv.title;   // hücre ipucu da aynı bilgiyi versin
           } else if (tsDiv) {
             tsDiv.remove();
+            hedef.title = '';
           }
         }
         toplamlariYenile();
