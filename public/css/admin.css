@@ -202,21 +202,24 @@ body.app-mode #app{ height:100vh; display:flex; flex-direction:column; gap:10px;
 .pager button{ padding:3px 9px; }
 
 /* Sola sabitlenen SutKodu sÃƒÂ¼tunu */
+/* Not: sticky hücrelerde bulanık gölge (box-shadow) her kaydırma karesinde
+   yeniden boyanır; 200 satırda 400 hücre eder ve yavaş bilgisayarda kaydırmayı
+   kilitler. Onun yerine 1 px'lik ayırıcı çizgi kullanılır (görsel etki aynı). */
 #mainTable thead th:first-child,
 #mainTable tbody td:first-child,
 #mainTable .filter-row th:first-child{
   position:sticky; left:0; background:#fff;
-  box-shadow:8px 0 10px -10px rgba(15,23,42,.45);
+  border-right:1px solid var(--line-2);
 }
 #mainTable tbody tr:nth-child(even) td:first-child{ background:#fafbfd; }
 #mainTable tbody tr:hover td:first-child{ background:var(--brand-soft); }
-#mainTable thead th:first-child{ z-index:5; background:#f8fafc; }
+#mainTable thead th:first-child{ z-index:5; background:#f8fafc; box-shadow:6px 0 8px -8px rgba(15,23,42,.5); }
 #mainTable .filter-row th:first-child{ z-index:4; background:#f1f5f9; }
 
 /* SaÃ„Å¸a sabitlenen TOPLAM sÃƒÂ¼tunu */
 #mainTable th:last-child, #mainTable td:last-child{
   position:sticky; right:0; z-index:2; text-align:center;
-  background:#fff; box-shadow:-8px 0 10px -10px rgba(15,23,42,.45);
+  background:#fff;
   border-left:1px solid var(--line-2);
 }
 #mainTable tbody tr:nth-child(even) td:last-child{ background:#fafbfd; }

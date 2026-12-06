@@ -95,6 +95,10 @@ function applyPublicData(pub, donemId) {
 /* ---------------- Süre (başlangıç / bitiş) durumu ---------------- */
 // Tarih aralığı dışında portal salt-okunur olur: yeni istek eklenemez,
 // mevcut istekler görüntülenip yazdırılabilir. Aynı kural sunucuda da geçerlidir.
+// Banner'ı yalnızca metin gerçekten değiştiğinde yeniden yaz (her 30 sn'de
+// gereksiz yeniden boyama olmasın).
+let _bannerImza = '';
+
 function sureDurumGuncelle() {
   const basMs = api.bitisMs(STATE.pub ? STATE.pub.istekBaslangic : null);
   const bitMs = api.bitisMs(STATE.pub ? STATE.pub.istekBitis : null);
@@ -108,6 +112,11 @@ function sureDurumGuncelle() {
 
   const el = $('sureBanner');
   if (!el) return;
+
+  const imza = [baslamadi ? 1 : 0, doldu ? 1 : 0, basMs || 0, bitMs || 0].join('|');
+  if (imza === _bannerImza) return;
+  _bannerImza = imza;
+
   if (basMs === null && bitMs === null) {
     el.classList.add('hidden');
     el.innerHTML = '';
@@ -898,6 +907,8 @@ function boot() {
 }
 
 // Sayfa açıkken süre sınırı geçerse tabloyu kilitle (yenileme gerekmesin).
+// Banner yalnızca içerik gerçekten değiştiğinde yazılır; her 30 saniyede
+// gereksiz DOM yazımı (dolayısıyla yeniden boyama) yapılmaz.
 setInterval(() => {
   if (!STATE.pub) return;
   const onceki = STATE.sureKilitli;

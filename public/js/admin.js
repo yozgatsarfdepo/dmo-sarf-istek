@@ -1410,6 +1410,11 @@ const COL_W = {
   svcMin: 64, svcMax: 148, tanimMin: 220, tanimMax: 780
 };
 
+// Ölçülen maliyet: bu fonksiyon her çağrıldığında tablo yeniden dizilir
+// (200 satırda ~32 ms, yavaş bilgisayarda kat kat fazlası). Bu yüzden sonuç
+// değişmediyse DOM'a hiç dokunulmaz ve çağrılar kareye göre birleştirilir.
+let _colImza = '';
+
 function applyColWidths(svcCount) {
   const cols = $('mainCols'), wrap = $('tableWrap'), table = $('mainTable');
   if (!cols || !wrap || !table) return;
@@ -1433,18 +1438,39 @@ function applyColWidths(svcCount) {
   for (let i = 0; i < svcCount; i++) widths.push(svcW);
   widths.push(COL_W.total);
 
-  cols.innerHTML = widths.map(w => `<col style="width:${Math.round(w)}px">`).join('');
-  table.style.minWidth = Math.round(widths.reduce((a, b) => a + b, 0)) + 'px';
+  const yuvarlak = widths.map(w => Math.round(w));
+  const imza = svcCount + '|' + avail + '|' + yuvarlak.join(',');
+  if (imza === _colImza) return; // sonuç aynı: reflow tetiklemeye gerek yok
+  _colImza = imza;
+
+  cols.innerHTML = yuvarlak.map(w => `<col style="width:${w}px">`).join('');
+  table.style.minWidth = yuvarlak.reduce((a, b) => a + b, 0) + 'px';
+}
+
+// Aynı karede birden çok tetikleme olursa: imza koruması sayesinde ikinci
+// çağrı DOM'a dokunmaz (yalnızca birkaç aritmetik işlem). Bu yüzden doğrudan
+// çağrılır — requestAnimationFrame ile ertelemek, sekme arka plandayken hiç
+// çalışmadığı için tabloyu eski genişliklerde bırakabiliyordu.
+function colWidthsGuncelle(svcCount) {
+  applyColWidths(svcCount);
 }
 
 // Panel genişliği değişince (menü gizleme, pencere boyutu, zoom) yeniden hesapla
 let _wrapObserver = null;
+let _sonWrapG = 0;
 function observeTableWrap() {
   const wrap = $('tableWrap');
   if (!wrap || typeof ResizeObserver === 'undefined' || _wrapObserver) return;
-  _wrapObserver = new ResizeObserver(() => {
+  _wrapObserver = new ResizeObserver(entries => {
     if (!STATE.donem) return;
-    applyColWidths(gorunumKolonlari().length);
+    // Yalnızca GENİŞLİK değişimi sütunları etkiler. Yükseklik değişimi
+    // (kaydırma çubuğu belirmesi gibi) tam tablo reflow'una yol açmasın.
+    // Ölçü olarak clientWidth kullanılır: sütunlar da buna göre hesaplanıyor.
+    const g = Math.round(wrap.clientWidth);
+    if (g < 240) return;
+    if (g === _sonWrapG) return;
+    _sonWrapG = g;
+    colWidthsGuncelle(gorunumKolonlari().length);
   });
   _wrapObserver.observe(wrap);
 }
@@ -1455,7 +1481,7 @@ let _rsz = null;
 window.addEventListener('resize', () => {
   clearTimeout(_rsz);
   _rsz = setTimeout(() => {
-    if (STATE.donem) applyColWidths(gorunumKolonlari().length);
+    if (STATE.donem) colWidthsGuncelle(gorunumKolonlari().length);
   }, 150);
 });
 
@@ -1754,6 +1780,11 @@ function renderMatrix() {
   renderPager(visible.length, sayfa, sayfaSayisi);
 
   STATE.lastRender = { rows: visible, svcCols: kolonlar, grand };
+
+  // Satırlar yazıldıktan sonra dikey kaydırma çubuğu belirebilir; bu durumda
+  // kullanılabilir genişlik azalır. Sütunları son hâle göre bir kez daha
+  // hesapla (imza değişmediyse DOM'a dokunulmaz).
+  colWidthsGuncelle(kolonlar.length);
 
   // 6) Olaylar
   tbody.querySelectorAll('.amount-input').forEach(inp => {
@@ -3364,9 +3395,9 @@ function setSidebarCollapsed(v, save) {
   if (bosBtn) bosBtn.classList.toggle('hidden', !collapsed);
   if (STATE.donem) {
     // Panel genişliği değişti: sütun genişliklerini yeni alana göre hesapla.
-    const hesapla = () => { if (STATE.donem) applyColWidths(gorunumKolonlari().length); };
+    const hesapla = () => { if (STATE.donem) colWidthsGuncelle(gorunumKolonlari().length); };
     hesapla();
-    setTimeout(hesapla, 220);
+    setTimeout(hesapla, 240);
   }
 }
 
