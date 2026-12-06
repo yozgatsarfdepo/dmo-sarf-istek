@@ -2813,6 +2813,10 @@ function kurallarUrl() {
 
 let sartCache = [];
 let sartListeHatasi = null;
+// Sol menüyü şişirmemek için ilk bu kadar şartname satırı çizilir.
+const SART_ILK_ADET = 100;
+let sartHepsiGosterilsin = false;
+let sartAramaMetni = '';
 
 const SART_CACHE_KEY = 'dmo.sart.cache';
 
@@ -2825,18 +2829,22 @@ function sartCacheOku() {
   } catch (e) { return []; }
 }
 
-async function renderSartList() {
+async function renderSartList(opts = {}) {
   const el = $('sartList');
   if (!el) return;
-  el.innerHTML = '<div class="hint">Yükleniyor...</div>';
 
-  try {
-    sartCache = await api.listSartnameler();
-    sartListeHatasi = null;
-    try { localStorage.setItem(SART_CACHE_KEY, JSON.stringify(sartCache)); } catch (e) { /* yoksay */ }
-  } catch (e) {
-    sartListeHatasi = api.firebaseHata(e);
-    sartCache = sartCacheOku(); // son bilinen liste
+  // Yeniden çizim (arama / "tümünü göster") sırasında ağdan tekrar okumayız.
+  if (!opts.onbellekten) {
+    el.innerHTML = '<div class="hint">Yükleniyor...</div>';
+
+    try {
+      sartCache = await api.listSartnameler();
+      sartListeHatasi = null;
+      try { localStorage.setItem(SART_CACHE_KEY, JSON.stringify(sartCache)); } catch (e) { /* yoksay */ }
+    } catch (e) {
+      sartListeHatasi = api.firebaseHata(e);
+      sartCache = sartCacheOku(); // son bilinen liste
+    }
   }
 
   $('sartCountBadge').textContent = sartCache.length ? sartCache.length : (sartListeHatasi ? '—' : 0);
@@ -2900,26 +2908,59 @@ async function renderSartList() {
     <span class="hint" id="sartSecSayi" style="font-size:10.5px;"></span>
   </div>`;
 
-  el.innerHTML = uyariBandi + aramaKutusu + aracCubugu + sartCache.map(s => `
+  // 500+ şartname olabiliyor: sol menüyü şişirmemek için ilk 100 satır çizilir.
+  // Arama yapılınca veya "Tümünü göster"e basılınca hepsi çizilir.
+  const goster = (!sartHepsiGosterilsin && sartCache.length > SART_ILK_ADET)
+    ? sartCache.slice(0, SART_ILK_ADET)
+    : sartCache;
+
+  el.innerHTML = uyariBandi + aramaKutusu + aracCubugu + goster.map(s => `
     <div class="svc-list-item" data-sartkayit="${esc(aramaNormal(s.smtKodu))}" data-kod="${esc(s.smtKodu)}">
       <input type="checkbox" class="sart-sec" data-kod="${esc(s.smtKodu)}" title="Seç">
       <span class="name" title="${esc(s.fileName || '')}">${esc(s.smtKodu)}</span>
       <span class="hint" style="font-size:10.5px; white-space:nowrap;">${fmtBytes(s.size)}</span>
       <button class="btn btn-sm btn-gray" data-sartopen="${esc(s.smtKodu)}" title="Aç">📄</button>
       <button class="btn btn-sm btn-red" data-sartdel="${esc(s.smtKodu)}" title="Sil">🗑</button>
-    </div>`).join('') + eksikUyarisi(eksik, donemKodlar.length);
+    </div>`).join('') +
+    (goster.length < sartCache.length
+      ? `<button class="btn btn-sm btn-gray" id="sartDahaFazla" style="width:100%; margin-top:4px;"
+           title="Kalan dosyaları da listeye ekler">＋ Tümünü göster (${sartCache.length} dosya · ${goster.length} gösteriliyor)</button>`
+      : '') +
+    eksikUyarisi(eksik, donemKodlar.length);
+
+  const dahaFazla = $('sartDahaFazla');
+  if (dahaFazla) {
+    dahaFazla.onclick = () => { sartHepsiGosterilsin = true; renderSartList({ onbellekten: true }); };
+  }
 
   const rb = $('sartRetry');
   if (rb) rb.onclick = () => renderSartList();
 
   const ara = $('sartAra');
   if (ara) {
-    ara.oninput = () => {
+    const uygula = () => {
       const q = aramaNormal(ara.value);
+      sartAramaMetni = ara.value;
       el.querySelectorAll('[data-sartkayit]').forEach(row => {
         row.style.display = !q || row.dataset.sartkayit.indexOf(q) !== -1 ? '' : 'none';
       });
+      const df = $('sartDahaFazla');
+      if (df) df.style.display = q ? 'none' : '';
     };
+    ara.value = sartAramaMetni || '';
+    ara.oninput = () => {
+      // Kısaltılmış listede arama yapılıyorsa tüm dosyalar çizilir ki
+      // arama tüm şartnameleri kapsasın. Metin önce kaydedilir; yeniden
+      // çizimden sonra kutuya geri yazılıp filtre uygulanır.
+      if (!sartHepsiGosterilsin && sartCache.length > SART_ILK_ADET && aramaNormal(ara.value)) {
+        sartAramaMetni = ara.value;
+        sartHepsiGosterilsin = true;
+        renderSartList({ onbellekten: true });
+        return;
+      }
+      uygula();
+    };
+    if (sartAramaMetni) uygula();
   }
 
   el.querySelectorAll('[data-sartopen]').forEach(b => { b.onclick = () => sartnameAc(b.dataset.sartopen); });
