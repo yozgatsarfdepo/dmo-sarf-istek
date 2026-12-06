@@ -52,6 +52,7 @@
       <span class="tag tag-surum" id="surumEtiket" title="Yüklü sürüm — güncel değilse Ctrl+F5">v2.2</span>
     </div>
     <div class="tools">
+      <button class="btn btn-sm btn-gray" id="sartBtn" title="Şartname dosyaları (yükle, ara, sil)">📄 Şartnameler <span id="sartBadgeTop" class="tag-sayi">0</span></button>
       <button class="btn btn-sm btn-gray" id="logBtn" title="Değişiklik günlüğü">📜 Günlük</button>
       <button class="btn btn-sm btn-gray" id="raporBtn" title="Servis / branş raporu">📊 Rapor</button>
       <button class="btn btn-sm btn-gray" id="idBtn" title="Stok listesinden İD eşleştirme">🔗 İD</button>
@@ -167,33 +168,17 @@
           <h2>5 · Şartnameler</h2>
           <span class="badge" id="sartCountBadge">0</span>
         </div>
-        <div id="sartDrop" class="drop-zone">
-          <div class="drop-ico">📥</div>
-          <div class="drop-txt"><b>Dosya veya klasörü buraya bırakın</b></div>
-          <div class="small-note">Word (.docx/.doc) ve PDF · alt klasörler dahil · kod dosya <b>veya klasör</b> adından</div>
+        <div class="small-note" style="margin-top:0;">
+          Şartname dosyaları artık <b>ayrı ekranda</b>: üst çubuktaki
+          <b>📄 Şartnameler</b> düğmesi.
         </div>
         <div class="row" style="margin-top:8px;">
-          <label class="btn btn-orange btn-sm" style="display:inline-block;">
-            📄 Dosya Seç
-            <input type="file" id="sartFileInput" accept=".pdf,.doc,.docx,image/*" multiple style="display:none;">
-          </label>
-          <label class="btn btn-sm" style="display:inline-block;">
-            📁 Klasör Seç
-            <input type="file" id="sartFolderInput" webkitdirectory directory multiple style="display:none;">
-          </label>
+          <button class="btn btn-sm btn-orange" id="sartAcBtn">📄 Şartnameleri Aç</button>
           <span class="hint" id="sartStatus" style="font-size:11px;"></span>
         </div>
-        <input type="text" id="sartKod" placeholder="Tek dosya için SMT kodu (boşsa dosya/klasör adından)" style="width:100%; margin-top:8px;">
-        <label class="sart-check" title="Aynı ad + boyut + tarihli dosyalar yeniden yazılmaz">
-          <input type="checkbox" id="sartAyniAtla" checked>
-          <span>Değişmeyen dosyaları atla</span>
-        </label>
-        <div id="sartList"></div>
-        <div class="small-note" style="margin-top:8px;">
-          Kod, <b>dosya adından</b> veya <b>klasör adından</b> bulunur:<br>
-          <b>SMT1044/derin cerrahi.docx</b> · <b>SMT123-Şartname.docx</b><br>
-          Alt klasörler taranır; kod yoksa dosya atlanır (liste sonunda gösterilir).<br>
-          Dosyalar Firestore'da saklanır — 1 GB ücretsiz, kredi kartı gerekmez.
+        <div class="small-note" style="margin-top:6px;">
+          Malzeme tablosunda her satırdaki <b>📄</b> düğmesi o malzemenin şartnamesini açar.
+          Dosya yüklemek / silmek / aramak için ayrı ekranı kullanın.
         </div>
       </section>
 
@@ -251,6 +236,49 @@
 </div>
 
 <div id="modalRoot"></div>
+
+<!-- ================= ŞARTNAMELER (ayrı ekran) ================= -->
+<div id="sartModal" class="modal-backdrop hidden">
+  <div class="modal modal-sart">
+    <div class="sart-modal-h">
+      <h3 style="margin:0;">📄 Şartnameler <span class="badge" id="sartModalBadge">0</span></h3>
+      <button class="btn btn-sm btn-gray" id="sartModalKapat" title="Kapat (Esc)">✕ Kapat</button>
+    </div>
+
+    <div id="sartDrop" class="drop-zone">
+      <div class="drop-ico">📥</div>
+      <div class="drop-txt"><b>Dosya veya klasörü buraya bırakın</b></div>
+      <div class="small-note">Word (.docx/.doc) ve PDF · alt klasörler dahil · kod dosya <b>veya klasör</b> adından</div>
+    </div>
+
+    <div class="row" style="margin-top:8px;">
+      <label class="btn btn-orange btn-sm" style="display:inline-block;">
+        📄 Dosya Seç
+        <input type="file" id="sartFileInput" accept=".pdf,.doc,.docx,image/*" multiple style="display:none;">
+      </label>
+      <label class="btn btn-sm" style="display:inline-block;">
+        📁 Klasör Seç
+        <input type="file" id="sartFolderInput" webkitdirectory directory multiple style="display:none;">
+      </label>
+      <span class="hint" id="sartStatus2" style="font-size:11px;"></span>
+    </div>
+
+    <input type="text" id="sartKod" placeholder="Tek dosya için SMT kodu (boşsa dosya/klasör adından)" style="width:100%; margin-top:8px;">
+    <label class="sart-check" title="Aynı ad + boyut + tarihli dosyalar yeniden yazılmaz">
+      <input type="checkbox" id="sartAyniAtla" checked>
+      <span>Değişmeyen dosyaları atla</span>
+    </label>
+
+    <div id="sartList"></div>
+
+    <div class="small-note" style="margin-top:8px;">
+      Kod, <b>dosya adından</b> veya <b>klasör adından</b> bulunur:
+      <b>SMT1044/derin cerrahi.docx</b> · <b>SMT123-Şartname.docx</b><br>
+      Alt klasörler taranır; kod yoksa dosya atlanır (liste sonunda gösterilir).
+      Dosyalar Firestore'da saklanır — 1 GB ücretsiz, kredi kartı gerekmez.
+    </div>
+  </div>
+</div>
 <div id="toast"></div>
 <script type="module" src="/js/admin.js"></script>
 </body>

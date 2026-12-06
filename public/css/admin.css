@@ -209,6 +209,11 @@ body.app-mode #app{ height:100vh; display:flex; flex-direction:column; gap:10px;
 }
 .amount-input:focus{ border-color:var(--brand); box-shadow:0 0 0 3px rgba(37,99,235,.14); }
 .cell-ts{ font-size:9px; color:var(--muted); margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+/* Yönetici belirledi: hücre hafif vurgulanır (veri eklemez, sadece CSS). */
+#mainTable td.hucre.yonetici{ background:#fff7ed; box-shadow:inset 2px 0 0 #f59e0b; }
+#mainTable tbody tr:hover td.hucre.yonetici{ background:#ffedd5; }
+#mainTable td.hucre.yonetici .amount-input{ border-color:#fdba74; background:#fffdf8; font-weight:700; }
+#mainTable td.hucre.yonetici .cell-ts{ color:#b45309; font-weight:700; }
 .total-row td{ background:#fffbeb; font-weight:700; border-top:2px solid #f59e0b; border-bottom:none; }
 
 /* ---------- Sayfalama ---------- */
@@ -272,6 +277,26 @@ body.app-mode #app{ height:100vh; display:flex; flex-direction:column; gap:10px;
   .workspace{ min-height:70vh; }
   .table-wrap{ max-height:65vh; }
 }
+
+/* ---------- Şartname ekranı (ayrı pencere) ---------- */
+.modal-backdrop.hidden{ display:none; }
+.tag-sayi{
+  display:inline-block; min-width:16px; padding:0 5px; margin-left:3px;
+  border-radius:999px; background:var(--brand-soft); color:var(--brand-d);
+  font-size:10px; font-weight:800; line-height:1.5;
+}
+.modal.modal-sart{
+  width:min(880px, 96vw); max-height:92vh; overflow:auto; padding:16px 18px;
+}
+.sart-modal-h{
+  display:flex; align-items:center; justify-content:space-between; gap:10px;
+  padding-bottom:8px; margin-bottom:10px; border-bottom:1px solid var(--line);
+}
+.modal.modal-sart #sartList{ max-height:46vh; overflow-y:auto; }
+body.sart-acik{ overflow:hidden; }
+/* Günlükte yönetici müdahalesi vurgusu */
+.modal-table tr.log-yonetici td{ background:#fff7ed; }
+.modal-table tr.log-yonetici td:nth-child(4){ color:#b45309; font-weight:700; }
 
 /* ---------- Modal ---------- */
 .modal-backdrop{

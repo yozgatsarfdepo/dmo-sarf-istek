@@ -1316,7 +1316,7 @@ function collectRequests(snaps, services, donemId) {
       if (!requests[key]) requests[key] = {};
       requests[key][svc.id] = miktar;
       if (!requestInfo[key]) requestInfo[key] = {};
-      requestInfo[key][svc.id] = { miktar, tarih: rec.tarih || '' };
+      requestInfo[key][svc.id] = { miktar, tarih: rec.tarih || '', y: rec.y === true };
     });
   });
   return { requests, requestInfo };
@@ -1349,7 +1349,9 @@ export function watchPublicData(token, cb) {
 
 // Talebi yazar. Farklı listeler (dönemler) aynı belgede ayrı tutulduğu için
 // güncelleme belgenin tamamı yerine tek liste dilimi üzerinden yapılır.
-async function yazTalep(token, donemId, materialKey, miktar) {
+// opts.yonetici: yönetici mi değiştirdi? (işaret hücrede tutulur, servis kendi
+// miktarını yazdığında işaret kendiliğinden silinir — geçmiş tutulmaz.)
+async function yazTalep(token, donemId, materialKey, miktar, opts = {}) {
   const ref = publicRef(token);
   const snap = await getDoc(ref);
   if (!snap.exists()) throw new Error('Servis linki bulunamadı');
@@ -1358,17 +1360,23 @@ async function yazTalep(token, donemId, materialKey, miktar) {
   const id = donemKey(donemId);
   const dilim = { ...(istekler[id] || {}) };
 
-  if (miktar === null) delete dilim[String(materialKey)];
-  else dilim[String(materialKey)] = { miktar: Number(miktar), tarih: nowIso() };
+  if (miktar === null) {
+    delete dilim[String(materialKey)];
+  } else {
+    const kayit = { miktar: Number(miktar), tarih: nowIso() };
+    // Kısa alan: 3-5 bayt. "yönetici belirledi" anlamına gelir.
+    if (opts.yonetici) kayit.y = true;
+    dilim[String(materialKey)] = kayit;
+  }
 
   istekler[id] = dilim;
   await updateDoc(ref, { istekler });
   return dilim[String(materialKey)] || null;
 }
 
-export async function saveRequestByToken(token, donemId, materialKey, miktar) {
-  const rec = await yazTalep(token, donemId, materialKey, miktar);
-  return { success: true, tarih: (rec && rec.tarih) || nowIso() };
+export async function saveRequestByToken(token, donemId, materialKey, miktar, opts) {
+  const rec = await yazTalep(token, donemId, materialKey, miktar, opts);
+  return { success: true, tarih: (rec && rec.tarih) || nowIso(), yonetici: !!(rec && rec.y) };
 }
 
 export async function deleteRequestByToken(token, donemId, materialKey) {

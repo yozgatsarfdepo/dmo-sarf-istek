@@ -66,6 +66,42 @@ Eski koleksiyon **silinmez**; sorun çıkarsa geri dönüş güvenlidir. Taşım
 dönemin açılışı **0,4 sn**'ye iner. Silmek isterseniz taşıma tamamlandıktan sonra
 `donemler/{id}/malzemeler` alt koleksiyonunu konsoldan temizleyebilirsiniz.
 
+### Yönetici müdahalesi işareti
+
+Yönetici bir servisin/kışının miktarını elle değiştirdiğinde bunu ayırt etmek için:
+
+- **Tabloda:** hücre hafif turuncuya boyanır, solunda ince şerit çıkar, zaman damgası
+  `👤🕒 07.12.2026 01:05` biçiminde ve **kalın** gösterilir. Üzerine gelince
+  "Yönetici belirledi" ipucu okunur.
+- **Günlükte (`📜 Günlük`):** işlem adı **"Yönetici belirledi"** / **"Yönetici sildi"** olarak
+  yazılır ve satır turuncu vurgulanır. Servisin kendi girdiği değişiklikler "Güncellendi" kalır.
+- **Servis kendi miktarını girdiğinde işaret kendiliğinden kalkar** (servis düzeltmeyi görmüş olur).
+
+**Maliyet:** işaret, istek kaydına eklenen tek bir kısa alandır (`y: true`) → **3–5 bayt**.
+Ölçülen: 1 istek kaydı = 140 bayt; işaret ~%3 artırır. Geçmiş tutulmaz.
+Karşılaştırma: dönem malzeme listesi 1,2 MB — 1.000 işaretli hücre toplam ~4 KB,
+yani indirmenin **%0,3'ü**. Renklendirme tamamen CSS'tir, veri eklemez.
+
+```
+istekler: {
+  donemId: {
+    "150-03-03-270019097": { miktar: 12, tarih: "2026-12-06T22:05:05.454Z", y: true }
+  }
+}
+```
+
+### Şartname ekranı (ayrı pencere)
+
+Şartname listesi **sol menüde tutulmaz**; üst çubuktaki **📄 Şartnameler** düğmesi
+(kısayol: sol menüdeki *5 · Şartnameler → 📄 Şartnameleri Aç*) ile ayrı ekranda açılır.
+
+- Yükleme (dosya / klasör / sürükle-bırak), arama, toplu silme ve depolama göstergesi
+  hep bu ekranda; **Esc**, **✕ Kapat** veya arka plana tıklama ile kapanır.
+- Menüde yalnızca **dosya sayısı rozeti** ve kısa bir açıklama durur.
+- 591 dosyalık liste menüden çıkınca sol menü DOM'u **3.719 → 131 düğüm**'e indi;
+  menü kaydırmasında boyama süresi **194 ms → 22 ms** (%89 azalma).
+- Malzeme tablosundaki **📄** düğmesi ilgili şartnameyi doğrudan açar (değişmedi).
+
 ### Yönetici araçları (üst çubuk)
 
 - **📜 Günlük:** Son 300 değişikliği (dönem, servis, Excel, miktar, İD) kullanıcı ve zamanıyla listeler.

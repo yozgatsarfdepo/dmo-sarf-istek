@@ -86,7 +86,9 @@ function showApp() {
   $('userEmail').textContent = (STATE.user && STATE.user.email) || '';
   loadDonemler();
   loadGenelLinks();
-  renderSartList();
+  // Şartname listesi ayrı ekranda: açılışta yalnızca sayaç (önbellekten) yazılır,
+  // 591 satırlık liste arka planda kurulmaz.
+  sartSayacYaz(sartCacheOku().length);
 }
 
 function loginErrorText(err) {
@@ -1024,7 +1026,8 @@ async function openDonem(id) {
     renderServices();
     renderSvcDonemPicker();
     renderMatrix();
-    renderSartList();
+    // Şartname listesi ayrı ekran: dönem açılışında çizilmez (donmayı önler).
+    if (!$('sartModal').classList.contains('hidden')) renderSartList({ onbellekten: true });
   } catch (e) {
     alert('Dönem açılamadı: ' + e.message);
   }
@@ -1768,9 +1771,16 @@ function renderMatrix() {
       const rec = row.info[sid];
       const ts = rec && rec.tarih ? tsKisa(rec.tarih) : '';
       const tsEsc = ts ? esc(ts) : '';
-      cells += `<td style="text-align:center;">
-        <input type="number" min="0" class="amount-input" data-key="${esc(m.key)}" data-col="${esc(kol.id)}" value="${v || ''}" title="${tsEsc ? 'Son kayıt: ' + tsEsc : ''}">
-        ${tsEsc ? `<div class="cell-ts" title="${tsEsc}">🕒 ${tsEsc}</div>` : ''}
+      // Yönetici işareti: bu hücreyi servis değil yönetici belirledi.
+      // Servis kendi miktarını girince işaret kendiliğinden kalkar.
+      const yonetici = !!(rec && rec.y);
+      const ipucu = [
+        tsEsc ? 'Son kayıt: ' + tsEsc : '',
+        yonetici ? 'Yönetici belirledi (servis değiştirirse işaret kalkar)' : ''
+      ].filter(Boolean).join(' · ');
+      cells += `<td class="hucre${yonetici ? ' yonetici' : ''}" style="text-align:center;">
+        <input type="number" min="0" class="amount-input" data-key="${esc(m.key)}" data-col="${esc(kol.id)}" value="${v || ''}" title="${esc(ipucu)}">
+        ${tsEsc ? `<div class="cell-ts" title="${esc(ipucu)}">${yonetici ? '👤🕒' : '🕒'} ${tsEsc}</div>` : ''}
       </td>`;
     }
     const sartBtn = m.smtKodu
@@ -1832,12 +1842,13 @@ function renderMatrix() {
       try {
         let tarih = '';
         if (miktar > 0) {
-          const res = await api.saveRequestByToken(svc.token, STATE.activeDonemId, key, miktar);
+          // opts.yonetici → hücrede "yönetici belirledi" işareti kalır (kısa alan).
+          const res = await api.saveRequestByToken(svc.token, STATE.activeDonemId, key, miktar, { yonetici: true });
           tarih = (res && res.tarih) || new Date().toISOString();
           STATE.donem.requests[key] = STATE.donem.requests[key] || {};
           STATE.donem.requests[key][sid] = miktar;
           STATE.donem.requestInfo[key] = STATE.donem.requestInfo[key] || {};
-          STATE.donem.requestInfo[key][sid] = { miktar, tarih };
+          STATE.donem.requestInfo[key][sid] = { miktar, tarih, y: true };
         } else {
           await api.deleteRequestByToken(svc.token, STATE.activeDonemId, key);
           if (STATE.donem.requests[key]) delete STATE.donem.requests[key][sid];
@@ -1858,8 +1869,27 @@ function renderMatrix() {
         }
         hedef.title = miktar > 0 && tarih ? 'Son kayıt: ' + tsKisa(tarih) : '';
         hedef.value = miktar > 0 ? String(miktar) : '';
+        // Hücre işaretini anında güncelle (tablo yeniden çizilmez).
+        const td = hedef.closest('td');
+        if (td) {
+          td.classList.toggle('yonetici', miktar > 0);
+          let tsDiv = td.querySelector('.cell-ts');
+          if (miktar > 0 && tarih) {
+            const metin = tsKisa(tarih);
+            if (!tsDiv) {
+              tsDiv = document.createElement('div');
+              tsDiv.className = 'cell-ts';
+              td.appendChild(tsDiv);
+            }
+            tsDiv.textContent = '👤🕒 ' + metin;
+            tsDiv.title = 'Yönetici belirledi · ' + metin;
+          } else if (tsDiv) {
+            tsDiv.remove();
+          }
+        }
         toplamlariYenile();
-        api.logEkle('Miktar', miktar > 0 ? 'Güncellendi' : 'Silindi', svc.name,
+        // Günlükte ayrı tip: yönetici müdahalesi servis talebinden ayırt edilir.
+        api.logEkle('Miktar', miktar > 0 ? 'Yönetici belirledi' : 'Yönetici sildi', svc.name,
           `${row ? row.m.tanim : key} · ${eski} → ${miktar}`);
       } catch (err) {
         hedef.value = eski ? String(eski) : '';
@@ -2367,14 +2397,18 @@ async function openLogModal() {
       ? kayitlar.filter(k => aramaNormal(`${k.kullanici} ${k.tip} ${k.islem} ${k.hedef} ${k.detay}`).includes(q))
       : kayitlar;
     body.innerHTML = list.length
-      ? list.map(k => `<tr>
+      ? list.map(k => {
+          // Yönetici müdahalesi satırı gözle ayırt edilsin.
+          const yonetici = /Yönetici/.test(k.islem || '');
+          return `<tr${yonetici ? ' class="log-yonetici"' : ''}>
           <td>${esc(fmtTs(k.zaman))}</td>
           <td>${esc(k.kullanici || '')}</td>
           <td>${esc(k.tip || '')}</td>
-          <td>${esc(k.islem || '')}</td>
+          <td>${yonetici ? '👤 ' : ''}${esc(k.islem || '')}</td>
           <td>${esc(k.hedef || '')}</td>
           <td class="detay">${esc(k.detay || '')}</td>
-        </tr>`).join('')
+        </tr>`;
+        }).join('')
       : '<tr><td colspan="6" style="text-align:center;">Kayıt yok</td></tr>';
   };
   const yukle = async () => {
@@ -2683,6 +2717,22 @@ async function openIdModal() {
 }
 
 $('logBtn').onclick = () => openLogModal().catch(e => alert('Günlük açılamadı: ' + (e && e.message ? e.message : e)));
+
+// Şartnameler ayrı ekran: üst çubuk düğmesi + sol menüdeki kısa yol.
+const sartBtn = $('sartBtn');
+if (sartBtn) sartBtn.onclick = () => sartModalAc();
+const sartAcBtn = $('sartAcBtn');
+if (sartAcBtn) sartAcBtn.onclick = () => sartModalAc();
+const sartKapatBtn = $('sartModalKapat');
+if (sartKapatBtn) sartKapatBtn.onclick = () => sartModalKapat();
+const sartModalEl = $('sartModal');
+if (sartModalEl) {
+  // Arka plana tıklayınca kapan (içeriğe tıklama kapatmaz).
+  sartModalEl.addEventListener('click', e => { if (e.target === sartModalEl) sartModalKapat(); });
+}
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && sartModalAcik()) sartModalKapat();
+});
 $('raporBtn').onclick = () => openRaporModal().catch(e => alert('Rapor açılamadı: ' + (e && e.message ? e.message : e)));
 $('idBtn').onclick = () => openIdModal().catch(e => alert('İD eşleştirme açılamadı: ' + (e && e.message ? e.message : e)));
 
@@ -2856,6 +2906,49 @@ function sartCacheOku() {
   } catch (e) { return []; }
 }
 
+// Şartname ekranı ayrı bir pencerede: durum satırı ve sayaç oraya yazılır,
+// sol menüdeki özet satır da güncel kalır.
+function sartDurumEl() { return $('sartStatus2') || $('sartStatus'); }
+
+function sartDurumYaz(metin) {
+  ['sartStatus2', 'sartStatus'].forEach(id => {
+    const e = $(id);
+    if (e) e.textContent = metin || '';
+  });
+}
+
+function sartSayacYaz(n) {
+  const deger = String(n);
+  ['sartBadgeTop', 'sartModalBadge', 'sartCountBadge'].forEach(id => {
+    const e = $(id);
+    if (e) e.textContent = deger;
+  });
+}
+
+/* ---------------- Şartname ekranı (ayrı pencere) ---------------- */
+// Liste sol menüde sürekli durmadığı için menü kaydırması etkilenmez;
+// 500+ dosya yalnızca bu ekran açıldığında çizilir.
+
+function sartModalAcik() {
+  const m = $('sartModal');
+  return !!m && !m.classList.contains('hidden');
+}
+
+function sartModalAc() {
+  const m = $('sartModal');
+  if (!m) return;
+  m.classList.remove('hidden');
+  document.body.classList.add('sart-acik');
+  renderSartList(); // ağdan tazeler, sayaç + durum yazar
+}
+
+function sartModalKapat() {
+  const m = $('sartModal');
+  if (!m) return;
+  m.classList.add('hidden');
+  document.body.classList.remove('sart-acik');
+}
+
 async function renderSartList(opts = {}) {
   const el = $('sartList');
   if (!el) return;
@@ -2874,10 +2967,10 @@ async function renderSartList(opts = {}) {
     }
   }
 
-  $('sartCountBadge').textContent = sartCache.length ? sartCache.length : (sartListeHatasi ? '—' : 0);
+  sartSayacYaz(sartCache.length ? sartCache.length : (sartListeHatasi ? '—' : 0));
 
   if (!sartCache.length) {
-    $('sartStatus').textContent = sartListeHatasi ? 'Liste alınamadı' : '0 dosya';
+    sartDurumYaz(sartListeHatasi ? 'Liste alınamadı' : '0 dosya');
     el.innerHTML = sartListeHatasi
       ? sartHataKutusu(sartListeHatasi)
       : '<div class="hint">Henüz şartname yok.</div>';
@@ -2896,9 +2989,10 @@ async function renderSartList(opts = {}) {
     .filter(Boolean))).sort((a, b) => a.localeCompare(b, 'tr', { numeric: true }));
   const eksik = donemKodlar.filter(k => !yuklu.has(kodNormal(k)));
 
-  const statusEl = $('sartStatus');
-  statusEl.textContent = `${sartCache.length} dosya · ${fmtBytes(total)} · %${yuzde} kota` +
+  const statusEl = sartDurumEl();
+  const durumMetni = `${sartCache.length} dosya · ${fmtBytes(total)} · %${yuzde} kota` +
     (eksik.length ? ` · ${eksik.length} kod eksik` : '');
+  sartDurumYaz(durumMetni);
 
   const ipucu = [];
   if (sartListeHatasi) ipucu.push('Liste yenilenemedi (son bilinen liste gösteriliyor):\n' + sartListeHatasi);
@@ -2908,8 +3002,10 @@ async function renderSartList(opts = {}) {
     `Kalan alan: ${fmtBytes(depo.kalan)}\n` +
     '(base64 nedeniyle dosya boyutunun ~1,33 katı yazılır)'
   );
-  statusEl.title = ipucu.join('\n\n');
-  statusEl.style.color = depo.oran >= 0.9 ? '#b91c1c' : (depo.oran >= 0.7 ? '#b45309' : '');
+  if (statusEl) {
+    statusEl.title = ipucu.join('\n\n');
+    statusEl.style.color = depo.oran >= 0.9 ? '#b91c1c' : (depo.oran >= 0.7 ? '#b45309' : '');
+  }
 
   if (depo.oran >= 0.7 && !renderSartList._uyardi) {
     renderSartList._uyardi = true;
@@ -3188,9 +3284,9 @@ async function sartlariYukle(fileList) {
 
   if (!hazir.length) {
     await renderSartList();
-    $('sartStatus').textContent = ayni.length
+    sartDurumYaz(ayni.length
       ? `${ayni.length} dosya zaten güncel — yüklenecek yenisi yok`
-      : 'Yüklenecek uygun dosya yok';
+      : 'Yüklenecek uygun dosya yok');
     if (ayni.length) toast(`${ayni.length} dosya zaten güncel, hiçbiri yeniden yazılmadı`);
     const msj = [];
     if (kodsuz.length) msj.push(`Kod bulunamadı (${kodsuz.length}):\n` + kodsuz.slice(0, 10).join('\n') +
@@ -3207,7 +3303,7 @@ async function sartlariYukle(fileList) {
   let kotaDurdu = false;
 
   const durum = extra => {
-    $('sartStatus').textContent = `${Math.min(sira, toplam)}/${toplam}` + (extra ? ' · ' + extra : '');
+    sartDurumYaz(`${Math.min(sira, toplam)}/${toplam}` + (extra ? ` · ${extra}` : ''));
   };
   durum('başladı');
 
@@ -3243,7 +3339,7 @@ async function sartlariYukle(fileList) {
   const ozetParcalari = [];
   if (ok) ozetParcalari.push(`${ok} yüklendi`);
   if (ayni.length) ozetParcalari.push(`${ayni.length} değişmedi (atlandı)`);
-  $('sartStatus').textContent = `${sartCache.length} dosya · ${fmtBytes(api.tahminiDepolama(sartCache).ham)} · ${ozetParcalari.join(' · ')}`;
+  sartDurumYaz(`${sartCache.length} dosya · ${fmtBytes(api.tahminiDepolama(sartCache).ham)} · ${ozetParcalari.join(' · ')}`);
 
   if (ok) toast(`${ok} yeni/güncel şartname yazıldı` + (ayni.length ? `, ${ayni.length} değişmedi` : ''));
 
@@ -3349,7 +3445,7 @@ function dropHazirla() {
     sayac = 0;
     zone.classList.remove('drag-over');
     if (!STATE.activeDonemId) return toast('Önce soldan bir dönem açın');
-    $('sartStatus').textContent = 'Dosyalar okunuyor…';
+    sartDurumYaz('Dosyalar okunuyor…');
     const files = await birakilanDosyalar(e.dataTransfer);
     await sartlariYukle(files);
   });
@@ -3407,7 +3503,7 @@ async function sartlariSil(kodlar, tumu) {
   const toplam = liste.length;
 
   for (let i = 0; i < toplam; i++) {
-    $('sartStatus').textContent = `Siliniyor ${i + 1}/${toplam}…`;
+    sartDurumYaz(`Siliniyor ${i + 1}/${toplam}…`);
     try {
       await api.deleteSartname(liste[i]);
       ok++;
