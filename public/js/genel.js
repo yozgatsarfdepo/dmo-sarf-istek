@@ -238,7 +238,13 @@ function metaYaz() {
 
   const s = String(link.bitis || '');
   const ms = s ? new Date(s).getTime() : NaN;
-  if (!s || isNaN(ms)) {
+  const basS = String(link.baslangic || '');
+  const basMs = basS ? new Date(basS).getTime() : NaN;
+  const fmt = v => new Date(v).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+  if (!isNaN(basMs) && Date.now() < basMs) {
+    parcalar.push(`${fmt(basMs)} tarihinde açılacak`);
+  } else if (!s || isNaN(ms)) {
     parcalar.push('süresiz');
   } else {
     const kalan = ms - Date.now();

@@ -61,6 +61,25 @@ export function bitisTimestamp(v) {
   return isNaN(d.getTime()) ? null : Timestamp.fromDate(d);
 }
 
+// datetime-local değerini ("YYYY-MM-DDTHH:mm") iki tarih için doğrular.
+function sureDogrula(baslangic, bitis) {
+  const b = String(baslangic || '').trim();
+  const s = String(bitis || '').trim();
+  if (b && s && new Date(s) <= new Date(b)) {
+    throw new Error('Bitiş zamanı başlangıçtan sonra olmalı');
+  }
+  return { baslangic: b, bitis: s };
+}
+
+// Timestamp/ISO değeri → datetime-local biçimi (yerel saat).
+export function dtYerelDeger(v) {
+  const ms = bitisMs(v);
+  if (ms === null) return '';
+  const d = new Date(ms);
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 // Portal belgesindeki istekBitis alanını ms'ye çevirir (yoksa null).
 export function bitisMs(v) {
   if (!v) return null;
@@ -615,10 +634,13 @@ export async function listServices(donemId) {
 
 // donemIds verilmezse yalnızca bu döneme eklenir. Verilirse aynı servis linki
 // (token) seçilen tüm listelerde geçerli olur.
-export async function addService(donemId, name, donemIds) {
+// opts = { baslangic, bitis } → talebin geçerli olduğu tarih aralığı (boş = süresiz).
+export async function addService(donemId, name, donemIds, opts = {}) {
   const ana = String(donemId).trim();
   const serviceName = String(name || '').trim();
   if (!serviceName) throw new Error('Servis adı boş olamaz');
+
+  const { baslangic, bitis } = sureDogrula(opts.baslangic, opts.bitis);
 
   const liste = [];
   (Array.isArray(donemIds) ? donemIds : [ana]).forEach(v => {
@@ -638,7 +660,7 @@ export async function addService(donemId, name, donemIds) {
     if (!donem) continue;
     const serviceId = newId();
     await setDoc(doc(db, 'donemler', id, 'servisler', serviceId), {
-      id: serviceId, name: serviceName, token, listeler: liste, createdAt: now
+      id: serviceId, name: serviceName, token, listeler: liste, baslangic, bitis, createdAt: now
     });
     uyeler[id] = {
       serviceId,
@@ -653,6 +675,9 @@ export async function addService(donemId, name, donemIds) {
   const ilkDonem = donemler[liste.indexOf(ilk)] || null;
   const ilkSurum = String((ilkDonem && (ilkDonem.malzemeUpdatedAt || ilkDonem.updatedAt)) || '');
 
+  const ilkBas = bitisTimestamp(baslangic);
+  const ilkBitis = bitisTimestamp(bitis);
+
   await setDoc(publicRef(token), {
     donemId: ilk,
     donemAd: (ilkDonem && ilkDonem.ad) || '',
@@ -663,6 +688,9 @@ export async function addService(donemId, name, donemIds) {
     malzemeUpdatedAt: ilkSurum,
     uyeler,
     istekler: { [ilk]: {} },
+    // Portal yazma izni bu alanlarla denetlenir (firestore.rules → sureGecerli).
+    ...(ilkBas ? { istekBaslangic: ilkBas } : {}),
+    ...(ilkBitis ? { istekBitis: ilkBitis } : {}),
     createdAt: now
   });
 
@@ -670,8 +698,50 @@ export async function addService(donemId, name, donemIds) {
     await updateDoc(donemRef(id), { serviceCount: await countServices(id) });
   }
 
-  logEkle('Servis', 'Eklendi', serviceName, `${Object.keys(uyeler).length} liste · ${token}`);
+  logEkle('Servis', 'Eklendi', serviceName,
+    `${Object.keys(uyeler).length} liste · ${token}` +
+    (bitis ? ` · bitiş: ${bitis}` : ' · süresiz') +
+    (baslangic ? ` · başlangıç: ${baslangic}` : ''));
   return { id: uyeler[ilk] ? uyeler[ilk].serviceId : '', name: serviceName, token, uyeler, listeler: Object.keys(uyeler) };
+}
+
+// Servis linkinin talebi kabul ettiği tarih aralığını günceller.
+// Tarihler publicData'ya (kural denetimi) ve tüm listedeki servis kayıtlarına
+// (panelde gösterim) birlikte yazılır.
+export async function setServiceSure(token, sure = {}) {
+  const t = String(token || '').trim().toLowerCase();
+  const pref = publicRef(t);
+  const snap = await getDoc(pref);
+  if (!snap.exists()) throw new Error('Servis linki bulunamadı');
+
+  const pub = snap.data() || {};
+  let baslangic = sure.baslangic;
+  let bitis = sure.bitis;
+  if (baslangic === undefined) baslangic = dtYerelDeger(pub.istekBaslangic);
+  if (bitis === undefined) bitis = dtYerelDeger(pub.istekBitis);
+  ({ baslangic, bitis } = sureDogrula(baslangic, bitis));
+
+  const bas = bitisTimestamp(baslangic);
+  const bit = bitisTimestamp(bitis);
+
+  await updateDoc(pref, {
+    istekBaslangic: bas || deleteField(),
+    istekBitis: bit || deleteField()
+  });
+
+  let sayi = 0;
+  for (const u of hubUyeler(pub)) {
+    if (!u.serviceId) continue;
+    try {
+      await updateDoc(doc(db, 'donemler', u.donemId, 'servisler', u.serviceId), { baslangic, bitis });
+      sayi++;
+    } catch (e) { /* kayıt kaldırılmış olabilir */ }
+  }
+
+  logEkle('Servis', 'Süre güncellendi', pub.name || t,
+    (baslangic ? `başlangıç: ${baslangic}` : 'başlangıç: yok') + ' · ' +
+    (bitis ? `bitiş: ${bitis}` : 'bitiş: yok') + ` · ${sayi} liste`);
+  return { success: true, baslangic, bitis, guncellenen: sayi };
 }
 
 async function countServices(donemId) {
@@ -726,6 +796,9 @@ export async function setServiceDonemler(token, donemIds) {
   if (!istenen.length) throw new Error('En az bir liste seçilmelidir');
 
   const name = String(pub.name || '').trim();
+  // Linkin tarih aralığı yeni eklenen listelere de taşınır.
+  const pubBas = dtYerelDeger(pub.istekBaslangic);
+  const pubBitis = dtYerelDeger(pub.istekBitis);
   const uyeler = {};
   mevcut.forEach(u => {
     uyeler[u.donemId] = {
@@ -741,7 +814,7 @@ export async function setServiceDonemler(token, donemIds) {
     if (!donem) continue;
     const serviceId = newId();
     await setDoc(doc(db, 'donemler', id, 'servisler', serviceId), {
-      id: serviceId, name, token: t, listeler: istenen, createdAt: nowIso()
+      id: serviceId, name, token: t, listeler: istenen, baslangic: pubBas, bitis: pubBitis, createdAt: nowIso()
     });
     uyeler[id] = {
       serviceId,
@@ -897,27 +970,30 @@ export async function updateGenelLink(kod, patch = {}) {
   if (!Object.keys(data).length) return { success: true };
   await updateDoc(genelLinkRef(kod), data);
 
-  // Süre değiştiyse tüm kişilerin portal belgelerine yay (kural bu alanı denetler).
-  if (patch.bitis !== undefined) await sureyiYay(kod);
+  // Tarih aralığı değiştiyse tüm kişilerin portal belgelerine yay (kural bu alanları denetler).
+  if (patch.bitis !== undefined || patch.baslangic !== undefined) await sureyiYay(kod);
 
   logEkle('Genel link', 'Güncellendi', kod,
     Object.keys(data).map(k => `${k}=${data[k] === '' ? '(boş)' : data[k]}`).join(' · '));
   return { success: true, ...data };
 }
 
-// Link bitişini kişilerin portal belgelerine işler.
+// Link tarih aralığını kişilerin portal belgelerine işler (kural bu alanları denetler).
 async function sureyiYay(kod) {
   const link = await getGenelLink(kod);
   if (!link) return { success: true, guncellenen: 0 };
-  const ts = bitisTimestamp(link.bitis);
-  const deger = ts || null;
+  const bas = bitisTimestamp(link.baslangic);
+  const bit = bitisTimestamp(link.bitis);
   let sayi = 0;
   const kisiler = link.kisiler || {};
   for (const sid of Object.keys(kisiler)) {
     const token = kisiler[sid] && kisiler[sid].token;
     if (!token) continue;
     try {
-      await updateDoc(publicRef(token), { istekBitis: deger === null ? deleteField() : deger });
+      await updateDoc(publicRef(token), {
+        istekBaslangic: bas || deleteField(),
+        istekBitis: bit || deleteField()
+      });
       sayi++;
     } catch (e) { /* yoksay */ }
   }
@@ -1037,6 +1113,7 @@ export async function kayitOnayla(talep) {
     tip: 'kisi',
     kisi,
     genelKod: kod,
+    istekBaslangic: bitisTimestamp(link.baslangic),
     istekBitis: bitisTimestamp(link.bitis),
     malzemeUpdatedAt: uyeler[ilk].malzemeUpdatedAt,
     uyeler,
@@ -1075,6 +1152,7 @@ export async function topluKisiEkle(kod, satirlar, onProgress) {
   const hatalar = [];
   const now = nowIso();
   const ts = bitisTimestamp(link.bitis);
+  const basTs = bitisTimestamp(link.baslangic);
   let eklenen = 0, atlanan = 0;
 
   for (const satir of (satirlar || [])) {
@@ -1126,6 +1204,7 @@ export async function topluKisiEkle(kod, satirlar, onProgress) {
       tip: 'kisi',
       kisi,
       genelKod: kod,
+      istekBaslangic: basTs,
       istekBitis: ts,
       malzemeUpdatedAt: uyeler[ilk].malzemeUpdatedAt,
       uyeler,

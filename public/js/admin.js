@@ -248,8 +248,7 @@ function renderGenelDonemPicker() {
     </label>`).join('');
 }
 
-async function loadGenelLinks() {
-  renderGenelDonemPicker();
+async function loadGenelLinks() {  renderGenelDonemPicker();
   try {
     genelLinkler = await api.listGenelLinkler();
     renderGenelLinks();
@@ -265,6 +264,16 @@ async function loadGenelLinks() {
 }
 
 function sureEtiketi(link) {
+  const bas = String((link && link.baslangic) || '');
+  const basMs = bas ? new Date(bas).getTime() : NaN;
+  if (!isNaN(basMs) && Date.now() < basMs) {
+    const kalan = basMs - Date.now();
+    const gun = Math.floor(kalan / 86400000);
+    const saat = Math.floor((kalan % 86400000) / 3600000);
+    const metin = gun > 0 ? `${gun} gün sonra` : (saat > 0 ? `${saat} saat sonra` : `${Math.max(1, Math.floor(kalan / 60000))} dk sonra`);
+    return { sinif: 'bekliyor', metin };
+  }
+
   const bitis = String((link && link.bitis) || '');
   if (!bitis) return { sinif: 'ok', metin: 'süresiz' };
   const ms = new Date(bitis).getTime();
@@ -1085,12 +1094,17 @@ function renderServices() {
       const d = (STATE.donemler || []).find(x => x.id === id);
       return d ? String(d.ad || id) : String(id);
     });
+    const sure = sureEtiketi({ baslangic: s.baslangic, bitis: s.bitis });
+    const sureBaslik = s.bitis
+      ? `Bitiş: ${fmtTs(s.bitis)}${s.baslangic ? ' · Başlangıç: ' + fmtTs(s.baslangic) : ''}`
+      : 'Süre sınırı yok';
     return `<div class="svc-list-item">
       <span class="name">${nm ? esc(nm) : '<i style="color:#b91c1c;">(adı boş)</i>'}</span>
+      <span class="genel-sure ${sure.sinif}" title="${esc(sureBaslik)}">${esc(sure.metin)}</span>
       <span class="lists ${listeler.length > 1 ? '' : 'tek'}" title="${esc(adlar.join(' · '))}">📚 ${listeler.length} liste</span>
       <span class="url" title="${esc(url)}">${esc(url)}</span>
       <button class="btn btn-sm btn-gray" data-rename="${esc(s.id)}" title="Adı düzenle">✏️</button>
-      <button class="btn btn-sm btn-gray" data-lists="${esc(s.id)}" title="Servisin gördüğü listeler">📚</button>
+      <button class="btn btn-sm btn-gray" data-ayar="${esc(s.id)}" title="Servis ayarları: listeler + talep tarih aralığı">⚙️</button>
       <button class="btn btn-sm btn-gray" data-copy="${esc(url)}" title="Linki kopyala">📋</button>
       <button class="btn btn-sm btn-red" data-del="${esc(s.id)}" title="Servisi sil">🗑</button>
     </div>`;
@@ -1100,8 +1114,8 @@ function renderServices() {
     b.onclick = () => servisAdiDuzenle(b.dataset.rename);
   });
 
-  el.querySelectorAll('[data-lists]').forEach(b => {
-    b.onclick = () => servisListeleriDuzenle(b.dataset.lists);
+  el.querySelectorAll('[data-ayar]').forEach(b => {
+    b.onclick = () => servisAyarlariDuzenle(b.dataset.ayar);
   });
 
   el.querySelectorAll('[data-copy]').forEach(b => {
@@ -1193,17 +1207,45 @@ async function servisSil(serviceId) {
   }
 }
 
-// Servisin gördüğü listeleri (link aynı kalacak şekilde) düzenler.
-async function servisListeleriDuzenle(serviceId) {
+// Servis ayarları: linkin gördüğü listeler + talebin geçerli olduğu tarih aralığı.
+// Link (token) değişmez; yalnızca kapsamı ve süresi güncellenir.
+async function servisAyarlariDuzenle(serviceId) {
   const svc = (STATE.donem.services || []).find(s => s.id === serviceId);
   if (!svc) return;
   const root = $('modalRoot');
+  const sure = sureEtiketi({ baslangic: svc.baslangic, bitis: svc.bitis });
 
   root.innerHTML = `<div class="modal-backdrop">
     <div class="modal modal-wide">
-      <h3>📚 Servisin Gördüğü Listeler</h3>
-      <p class="hint" style="margin:0;">Aynı link seçilen tüm listelerde geçerli olur. Servis, linki açıp giriş yaptıktan sonra listeyi kendisi seçer; her liste için ayrı link gerekmez.</p>
-      <div class="svc-donem-modal" id="svcListeModal"><div class="hint">Yükleniyor…</div></div>
+      <h3>⚙️ Servis Ayarları · ${esc(String(svc.name || 'Servis'))}</h3>
+      <span class="genel-sure ${sure.sinif}" style="display:inline-block;margin-bottom:10px;">${esc(sure.metin)}</span>
+
+      <div class="ayar-bolum">
+        <div class="ayar-baslik">📚 Geçerli olduğu listeler</div>
+        <p class="hint" style="margin:0 0 6px;">Aynı link seçilen tüm listelerde geçerli olur. Servis, linki açıp giriş yaptıktan sonra listeyi kendisi seçer; her liste için ayrı link gerekmez.</p>
+        <div class="svc-donem-modal" id="svcListeModal"><div class="hint">Yükleniyor…</div></div>
+      </div>
+
+      <div class="ayar-bolum">
+        <div class="ayar-baslik">⏳ Talep tarih aralığı</div>
+        <div class="row" style="margin-top:2px;">
+          <label class="mini" for="aySvcBas">Başlangıç</label>
+          <input type="datetime-local" id="aySvcBas" value="${esc(dtYerel(svc.baslangic))}" style="flex:1; min-width:0;">
+        </div>
+        <div class="row" style="margin-top:6px;">
+          <label class="mini" for="aySvcBit">Bitiş</label>
+          <input type="datetime-local" id="aySvcBit" value="${esc(dtYerel(svc.bitis))}" style="flex:1; min-width:0;">
+        </div>
+        <p class="hint" style="margin:8px 0 0;">Boş bırakılan alan sınır koymaz. Bitiş geçince servis <b>yeni istek ekleyemez</b>;
+          mevcut isteklerini görüntüleyip yazdırabilir. Bu kural sunucuda da denetlenir.</p>
+        <div class="row" style="margin-top:8px; gap:6px;">
+          <button class="btn btn-sm btn-gray" data-hizli="7">+7 gün</button>
+          <button class="btn btn-sm btn-gray" data-hizli="15">+15 gün</button>
+          <button class="btn btn-sm btn-gray" data-hizli="30">+30 gün</button>
+          <button class="btn btn-sm btn-gray" data-hizli="bitis-yok">Bitişi kaldır</button>
+        </div>
+      </div>
+
       <div class="actions">
         <button class="btn btn-gray" id="svcListeIptal">İptal</button>
         <button class="btn" id="svcListeKaydet" disabled>Kaydet</button>
@@ -1214,10 +1256,28 @@ async function servisListeleriDuzenle(serviceId) {
   const kapat = () => { root.innerHTML = ''; };
   $('svcListeIptal').onclick = kapat;
 
+  // Hızlı süre düğmeleri: bitişi şimdiden (veya mevcut bitişten) ileri taşır.
+  root.querySelectorAll('[data-hizli]').forEach(b => {
+    b.onclick = () => {
+      const bit = $('aySvcBit');
+      if (!bit) return;
+      if (b.dataset.hizli === 'bitis-yok') { bit.value = ''; return; }
+      const gun = Number(b.dataset.hizli) || 0;
+      const temel = bit.value ? new Date(bit.value) : new Date();
+      const t = new Date((isNaN(temel.getTime()) ? Date.now() : temel.getTime()) + gun * 86400000);
+      bit.value = dtYerel(t);
+    };
+  });
+
   let mevcut = [];
   try {
     const pub = await api.getPublicData(svc.token);
     mevcut = api.hubUyeler(pub).map(u => u.donemId);
+    // Belge güncel tarihleri taşır (panel kopyası eski olabilir).
+    const bas = document.getElementById('aySvcBas');
+    const bit = document.getElementById('aySvcBit');
+    if (bas && pub) bas.value = api.dtYerelDeger(pub.istekBaslangic);
+    if (bit && pub) bit.value = api.dtYerelDeger(pub.istekBitis);
   } catch (e) {
     mevcut = Array.isArray(svc.listeler) ? svc.listeler.slice() : [STATE.activeDonemId];
   }
@@ -1233,14 +1293,18 @@ async function servisListeleriDuzenle(serviceId) {
 
   $('svcListeKaydet').disabled = false;
   $('svcListeKaydet').onclick = async () => {
+    const btn = $('svcListeKaydet');
     const ids = Array.from(box.querySelectorAll('input:checked')).map(x => x.value);
     if (!ids.length) return toast('En az bir liste seçin');
-    const btn = $('svcListeKaydet');
     btn.disabled = true;
     try {
       await api.setServiceDonemler(svc.token, ids);
+      await api.setServiceSure(svc.token, {
+        baslangic: $('aySvcBas').value,
+        bitis: $('aySvcBit').value
+      });
       kapat();
-      toast('Servis listeleri güncellendi');
+      toast('Servis ayarları güncellendi');
       await loadDonemler();
       await openDonem(STATE.activeDonemId);
     } catch (e) {
@@ -1256,10 +1320,17 @@ $('addSvcBtn').onclick = async () => {
   if (!STATE.activeDonemId) return toast('Önce soldan bir dönem açın');
   const listeler = seciliListeler();
   if (!listeler.length) return toast('En az bir liste işaretleyin');
+  const baslangic = String($('svcBas').value || '').trim();
+  const bitis = String($('svcBit').value || '').trim();
+  if (baslangic && bitis && new Date(bitis) <= new Date(baslangic)) {
+    return toast('Bitiş zamanı başlangıçtan sonra olmalı');
+  }
   $('addSvcBtn').disabled = true;
   try {
-    await api.addService(STATE.activeDonemId, name, listeler);
+    await api.addService(STATE.activeDonemId, name, listeler, { baslangic, bitis });
     $('svcName').value = '';
+    $('svcBas').value = '';
+    $('svcBit').value = '';
     toast(listeler.length > 1
       ? `Servis eklendi · tek link ${listeler.length} listede geçerli`
       : 'Servis eklendi');
@@ -1779,6 +1850,16 @@ $('clearColFiltersBtn').onclick = () => {
 };
 
 initGorunum();
+
+// Linklerin hangi adresi gösterdiğini panelde görünür kıl (web.app / firebaseapp.com / kendi alan adı).
+(function linkTabanYaz() {
+  const taban = String(cfgMod.portalTabanAdresi ? cfgMod.portalTabanAdresi() : '').replace(/^https?:\/\//, '');
+  if (!taban) return;
+  document.querySelectorAll('.link-taban').forEach(el => {
+    el.innerHTML = `🔗 Linkler şu adresi gösteriyor: <b>${esc(taban)}</b>`;
+    el.title = 'Panel hangi adresten açıldıysa linkler de o adresi gösterir. Yerel önizlemede ve onrender.com adresinde sabit web.app adresi kullanılır.';
+  });
+})();
 
 $('exportXlsxBtn').onclick = () => {
   exportMatrixXlsx().catch(e => alert('Excel oluşturulamadı: ' + (e && e.message ? e.message : e)));

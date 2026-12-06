@@ -114,12 +114,14 @@ service cloud.firestore {
             && after.istekler.size() <= 5000;
       }
 
-      // Süreli link: bitiş zamanı geçtiyse portal yeni istek yazamaz
-      // (görüntüleme ve dışa aktarma serbest kalır).
+      // Süreli link: başlangıç gelmediyse veya bitiş geçtiyse portal yeni istek
+      // yazamaz (görüntüleme ve dışa aktarma serbest kalır).
       function sureGecerli() {
-        return !('istekBitis' in resource.data)
-            || resource.data.istekBitis == null
-            || request.time < resource.data.istekBitis;
+        let d = resource.data;
+        return (!('istekBaslangic' in d) || d.istekBaslangic == null
+                || request.time >= d.istekBaslangic)
+            && (!('istekBitis' in d) || d.istekBitis == null
+                || request.time < d.istekBitis);
       }
 
       allow get: if true;            // portal sadece kendi token'ı ile okur

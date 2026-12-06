@@ -24,7 +24,9 @@ const STATE = {
   branslar: [],
   requests: {},
   requestInfo: {},
+  sureBaslamadi: false,
   sureBitti: false,
+  sureKilitli: false,
   selectedServiceId: null
 };
 
@@ -90,34 +92,55 @@ function applyPublicData(pub, donemId) {
   STATE.requestInfo = requestInfo;
 }
 
-/* ---------------- Süre (bitiş) durumu ---------------- */
-// Bitiş zamanı geçmişse portal salt-okunur olur: yeni istek eklenemez,
+/* ---------------- Süre (başlangıç / bitiş) durumu ---------------- */
+// Tarih aralığı dışında portal salt-okunur olur: yeni istek eklenemez,
 // mevcut istekler görüntülenip yazdırılabilir. Aynı kural sunucuda da geçerlidir.
 function sureDurumGuncelle() {
-  const ts = STATE.pub ? STATE.pub.istekBitis : null;
-  const ms = api.bitisMs(ts);
-  STATE.sureBitti = ms !== null && Date.now() > ms;
+  const basMs = api.bitisMs(STATE.pub ? STATE.pub.istekBaslangic : null);
+  const bitMs = api.bitisMs(STATE.pub ? STATE.pub.istekBitis : null);
+  const simdi = Date.now();
+
+  const baslamadi = basMs !== null && simdi < basMs;
+  const doldu = bitMs !== null && simdi > bitMs;
+  STATE.sureBaslamadi = baslamadi;
+  STATE.sureBitti = doldu;
+  STATE.sureKilitli = baslamadi || doldu;
 
   const el = $('sureBanner');
   if (!el) return;
-  if (ms === null) {
+  if (basMs === null && bitMs === null) {
     el.classList.add('hidden');
     el.innerHTML = '';
     return;
   }
 
-  const metin = new Date(ms).toLocaleString('tr-TR', {
+  const yaz = ms => new Date(ms).toLocaleString('tr-TR', {
     day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'
   });
+  const bitisMetin = bitMs === null ? '' : yaz(bitMs);
+  const basMetin = basMs === null ? '' : yaz(basMs);
+
   el.classList.remove('hidden');
-  if (STATE.sureBitti) {
+  if (baslamadi) {
+    el.className = 'sure-banner bilgi no-print';
+    el.innerHTML = `🕒 <b>Talep dönemi henüz başlamadı</b> (${esc(basMetin)}). ` +
+      `O tarihten itibaren istek ekleyebilirsiniz; şimdilik listeyi inceleyebilirsiniz.`;
+  } else if (doldu) {
     el.className = 'sure-banner no-print';
-    el.innerHTML = `⏰ <b>Talep süresi doldu</b> (${esc(metin)}). Yeni istek eklenemez veya değiştirilemez; ` +
+    el.innerHTML = `⏰ <b>Talep süresi doldu</b> (${esc(bitisMetin)}). Yeni istek eklenemez veya değiştirilemez; ` +
       `mevcut isteklerinizi görüntüleyip yazdırabilirsiniz.`;
   } else {
     el.className = 'sure-banner bilgi no-print';
-    el.innerHTML = `⏳ Talep süresi: <b>${esc(metin)}</b> tarihine kadar. Sonrasında yeni istek eklenemez.`;
+    const basNot = (basMs !== null && basMetin) ? `${esc(basMetin)} – ` : '';
+    el.innerHTML = `⏳ Talep dönemi: <b>${basNot}${esc(bitisMetin)}</b>. Sonrasında yeni istek eklenemez.`;
   }
+}
+
+// Kilitliyken gösterilecek kısa uyarı metni.
+function kilitMesaji() {
+  return STATE.sureBaslamadi
+    ? 'Talep dönemi henüz başlamadı — istek eklenemez'
+    : 'Talep süresi doldu — yeni istek eklenemez';
 }
 
 /* ---------------- Listeler (dönemler) ---------------- */
@@ -374,10 +397,10 @@ function renderList() {
     const sartBtn = m.smtKodu
       ? `<button class="btn btn-sm btn-orange" data-sart="${esc(m.smtKodu)}" title="Şartnameyi aç">📄</button>`
       : '<span class="hint">—</span>';
-    const islem = STATE.sureBitti
+    const islem = STATE.sureKilitli
       ? (mevcut
-          ? `<span class="badge" title="Süre doldu — değiştirilemez">${fmt(mevcut)}</span>`
-          : '<span class="hint" title="Süre doldu — yeni istek eklenemez">—</span>')
+          ? `<span class="badge" title="${esc(kilitMesaji())}">${fmt(mevcut)}</span>`
+          : `<span class="hint" title="${esc(kilitMesaji())}">—</span>`)
       : `<button class="btn btn-sm ${mevcut ? 'btn-gray' : 'btn-green'}" data-add="${esc(m.key)}">
           ${mevcut ? '✏️ Güncelle' : '➕ Ekle'}
         </button>`;
@@ -421,8 +444,8 @@ function renderMy() {
 
   rows.forEach(r => {
     i++;
-    const islemHucre = STATE.sureBitti
-      ? '<span class="hint" title="Süre doldu — istekler değiştirilemez">kilitli</span>'
+    const islemHucre = STATE.sureKilitli
+      ? `<span class="hint" title="${esc(kilitMesaji())}">kilitli</span>`
       : `<button class="btn btn-sm btn-gray" data-edit="${esc(r.key)}" title="Miktarı güncelle">✏️</button>
          <button class="btn btn-sm btn-red" data-del="${esc(r.key)}" title="Sil">🗑</button>`;
 
@@ -485,7 +508,7 @@ function taahhutBilgi(kalem) {
 /* ---------------- Miktar girişi ---------------- */
 
 function openAmountModal(key) {
-  if (STATE.sureBitti) return toast('Talep süresi doldu — yeni istek eklenemez');
+  if (STATE.sureKilitli) return toast(kilitMesaji());
   const m = STATE.materials.find(x => x.key === key);
   if (!m) return;
   const mevcut = (STATE.requests[m.key] && STATE.requests[m.key][STATE.selectedServiceId]) || '';
@@ -517,7 +540,7 @@ function openAmountModal(key) {
 }
 
 async function kaydetModal(key) {
-  if (STATE.sureBitti) return toast('Talep süresi doldu — kaydedilemez');
+  if (STATE.sureKilitli) return toast(kilitMesaji());
   const v = Number($('modalAmt').value);
   if (!v || v <= 0) { toast('Geçerli bir miktar girin'); return; }
   if (!STATE.donem) { toast('Önce bir liste açın'); return; }
@@ -545,7 +568,7 @@ async function kaydetModal(key) {
 
 async function istekSil(key) {
   if (!STATE.donem) return;
-  if (STATE.sureBitti) return toast('Talep süresi doldu — silinemez');
+  if (STATE.sureKilitli) return toast(kilitMesaji());
   if (!confirm('Bu istek silinsin mi?')) return;
   try {
     await api.deleteRequestByToken(STATE.token, STATE.donem.id, key);
@@ -873,5 +896,16 @@ function boot() {
   if (!token) { showTokenPanel(); return; }
   loadService();
 }
+
+// Sayfa açıkken süre sınırı geçerse tabloyu kilitle (yenileme gerekmesin).
+setInterval(() => {
+  if (!STATE.pub) return;
+  const onceki = STATE.sureKilitli;
+  sureDurumGuncelle();
+  if (onceki === STATE.sureKilitli) return;
+  if ($('app').classList.contains('hidden') || !STATE.donem) return;
+  renderList();
+  renderMy();
+}, 30000);
 
 boot();

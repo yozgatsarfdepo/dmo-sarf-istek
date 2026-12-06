@@ -108,11 +108,22 @@
           <input type="text" id="svcName" placeholder="Servis adı" style="flex:1; min-width:0;">
           <button class="btn btn-sm" id="addSvcBtn">➕ Ekle</button>
         </div>
+        <div class="row" style="margin-top:6px;">
+          <label class="mini" for="svcBas">Başlangıç</label>
+          <input type="datetime-local" id="svcBas" style="flex:1; min-width:0;" title="Talebin açılacağı tarih/saat">
+        </div>
+        <div class="row" style="margin-top:6px;">
+          <label class="mini" for="svcBit">Bitiş</label>
+          <input type="datetime-local" id="svcBit" style="flex:1; min-width:0;" title="Bu tarihten sonra yeni istek eklenemez">
+          <span class="small-note" style="margin:0;">boş = süresiz</span>
+        </div>
         <div class="svc-donemler" id="svcDonemPicker"></div>
         <div id="svcList"></div>
         <div class="small-note" style="margin-top:8px;">📋 ile linki kopyalayın; adı tıklayınca link görünür.</div>
+        <div class="small-note" style="margin-top:4px;">⚙️ ile servisin gördüğü listeleri ve talep tarih aralığını değiştirin (link aynı kalır).</div>
         <div class="small-note" style="margin-top:4px;">Tek servis linki, işaretlediğiniz <b>tüm listelerde</b> geçerlidir; servis girişte listeyi kendisi seçer.</div>
         <div class="small-note" style="margin-top:4px;">Bağlantıyı açan servis, ihale süresini (aylık) ve taahhüt metnini otomatik görür.</div>
+        <div class="small-note link-taban" style="margin-top:4px;"></div>
       </section>
 
       <section class="card">
@@ -144,6 +155,7 @@
           <button class="btn btn-sm btn-orange" id="genelTalepBtn" title="Bekleyen başvurular">⏳ Başvurular</button>
         </div>
         <div id="genelList"></div>
+        <div class="small-note link-taban" style="margin-top:8px;"></div>
         <div class="small-note" style="margin-top:8px;">
           Tek link paylaşın; personel adını seçerek <b>kendi talebini</b> girer.
           Listede yoksa kayıt formu size <b>onaya</b> düşer.

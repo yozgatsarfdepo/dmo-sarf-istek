@@ -89,13 +89,18 @@ Servis başına ayrı link üretmek yerine **tek bir genel link** paylaşılabil
 
 #### Süreli link (ihale dönemi)
 
+Aynı tarih aralığı mantığı **hem genel linkte hem servis linklerinde** vardır.
+
 - Link oluştururken **Başlangıç / Bitiş** (tarih + saat) girilir; boş bırakılırsa **süresiz** olur.
-- Bitiş zamanı geçtiğinde kişi portala girmeye devam eder ama **yeni istek ekleyemez,
-  var olanı değiştiremez veya silemez**; listeyi görüntüler, İsteklerim'i görür ve **yazdırabilir**.
-- Bu kural hem ekranda (butonlar kilitlenir, kırmızı uyarı bandı) hem **Firestore kurallarında**
-  (`request.time < publicData.istekBitis`) uygulanır; istemci saati değiştirilse bile yazma reddedilir.
-- Süre sonradan değiştirilirse (`✏️` → tarihler) tüm kişilerin portal belgelerine yayılır.
-- Panelde her link için kalan süre rozeti görünür: `süresiz` / `N gün kaldı` / `süre doldu`.
+- Başlangıç gelmediyse de bitiş geçtiyse de portal **salt-okunur**: **yeni istek eklenemez,
+  var olan değiştirilemez veya silinemez**; liste görüntülenir, İsteklerim görünür ve **yazdırılabilir**.
+- Bu kural hem ekranda (butonlar kilitlenir, uyarı bandı çıkar) hem **Firestore kurallarında**
+  (`request.time >= istekBaslangic && request.time < istekBitis`) uygulanır; istemci saati
+  değiştirilse bile yazma reddedilir.
+- Genel linkte süre sonradan değiştirilirse (`✏️` → tarihler) tüm kişilerin portal belgelerine yayılır.
+  Servis linkinde ise **⚙️ Servis Ayarları** kullanılır (link aynı kalır).
+- Panelde her link için durum rozeti görünür: `süresiz` / `N gün kaldı` / `N saat sonra` / `süre doldu`.
+- Sayfa açıkken süre sınırı geçerse portal 30 saniye içinde kendini kilitler (yenileme gerekmez).
 
 #### Toplu kişi yükleme (Excel)
 
@@ -161,7 +166,7 @@ match /kayitTalepleri/{talep} {
 }
 ```
 
-**Süreli link için `publicData` bloğu** (bitiş zamanı geçmişse portal yazamaz):
+**Süreli link için `publicData` bloğu** (başlangıç gelmediyse veya bitiş geçtiyse portal yazamaz):
 
 ```js
 match /publicData/{token} {
@@ -177,9 +182,11 @@ match /publicData/{token} {
   }
 
   function sureGecerli() {
-    return !('istekBitis' in resource.data)
-        || resource.data.istekBitis == null
-        || request.time < resource.data.istekBitis;
+    let d = resource.data;
+    return (!('istekBaslangic' in d) || d.istekBaslangic == null
+            || request.time >= d.istekBaslangic)
+        && (!('istekBitis' in d) || d.istekBitis == null
+            || request.time < d.istekBitis);
   }
 
   allow get: if true;
@@ -342,17 +349,28 @@ Render kurulumu kaldırılmadı; kurum ağı dışından erişim veya geri dön�
 ### 3.1 Servis linkleri (`PORTAL_BASE_URL`)
 
 Servis linklerinin adresi `public/js/firebase-config.js` içindeki **`PORTAL_BASE_URL`**
-değerinde sabitlidir:
+değerinden gelir. Bu değer **açtığınız adresi izler**: panel hangi adresten açıldıysa
+(web.app / firebaseapp.com / kendi alan adınız) üretilen linkler de o adresi gösterir.
 
 ```js
-export const PORTAL_BASE_URL = 'https://dmo-sarf-ist.web.app/service?token={token}';
+// firebase-config.js
+export const VARSAYILAN_PORTAL_BASE = 'https://dmo-sarf-ist.web.app/service?token={token}';
+export const PORTAL_BASE_URL = portalTaban();   // location.origin + '/service?token={token}'
 ```
 
-Üretilen link:
+| Panelin açıldığı adres | Üretilen link |
+|---|---|
+| `https://dmo-sarf-ist.web.app/` | `https://dmo-sarf-ist.web.app/service?token=<token>` |
+| `https://dmo-sarf-ist.firebaseapp.com/` | `https://dmo-sarf-ist.firebaseapp.com/service?token=<token>` |
+| `https://sarf.kurumadresiniz.com/` | `https://sarf.kurumadresiniz.com/service?token=<token>` |
+| `localhost` / `127.0.0.1` / `*.onrender.com` | sabit: `https://dmo-sarf-ist.web.app/...` |
 
-```
-https://dmo-sarf-ist.web.app/service?token=<token>
-```
+Panelde "**🔗 Linkler şu adresi gösteriyor: …**" satırı hangi adresin kullanıldığını yazar.
+**Genel link** adresi de aynı değerden türetilir (`…/genel?kod=<kod>`).
+
+> Hangi adresi dağıtırsanız dağıtın (web.app veya firebaseapp.com) linkler kendi
+> dağıtılan adresinizle aynı olur; karışıklık çıkmaz. Yerel önizleme ve kurum ağında
+> engellenen `onrender.com` adresinde ise sabit `web.app` adresi kullanılır.
 
 Her iki biçim de çalışır (firebase.json `rewrites`):
 
@@ -372,11 +390,13 @@ Her iki biçim de çalışır (firebase.json `rewrites`):
 (`http://127.0.0.1:5000`).
 
 > **`/s/<token>` biçimi** Firebase Hosting ve Cloudflare'de çalışır; Render'da çalışmaz.
-> Yayın adresi değişirse yalnızca `PORTAL_BASE_URL` satırını güncelleyip yeniden yayınlayın.
-> Boş bırakılırsa linkler sayfanın açıldığı adresten üretilir.
+> Davranışı değiştirmek için `VARSAYILAN_PORTAL_BASE` satırını düzenleyin; açık adresler
+> (web.app / firebaseapp.com / kendi alan adı) otomatik olarak kendini kullanır.
 
 > Not: Servis kartında link adresini değiştiren bir arayüz **yoktur**; tek kaynak bu satırdır.
 >
+> Daha sonra kendi alan adınızı bağlarsanız (Firebase Hosting → **Add custom domain**)
+> linkler kendiliğinden o adrese döner, kod değişikliği gerekmez.
 > Daha önce dağıtılmış eski Apps Script linkleri (`…/exec?token=…`) gerekiyorsa
 > [legacy-apps-script/Yonlendirme.gs](legacy-apps-script/Yonlendirme.gs) dosyasını eski Apps Script
 > projesine ekleyip mevcut dağıtımı yeni sürümle güncelleyebilirsiniz; `?token=` kodunu okuyup
@@ -432,14 +452,19 @@ engellenirse sırayla şunlar denenebilir:
 3. **Excel Yükle** — dosyada şu sütunlar aranır:
    `Malzeme Tanımı`, `Taşınır Kodu`, `SutKodu`, `SMT Kodu`, `Branş (Kategori Adı)`.
    (Sütun adları esnek eşlenir; `Taşınır Kodu` boşsa `SutKodu` anahtar olur.)
-4. **Servis Ekle** — servis adını yazın, altındaki **"Link hangi listelerde geçerli olsun?"**
-   kutucuklarından bu servisin göreceği listeleri işaretleyin (**açık liste varsayılan olarak seçilidir**).
+4. **Servis Ekle** — servis adını, isterseniz **Başlangıç / Bitiş** tarih-saatini yazın,
+   altındaki **"Link hangi listelerde geçerli olsun?"** kutucuklarından bu servisin göreceği
+   listeleri işaretleyin (**açık liste varsayılan olarak seçilidir**).
    Tek bir link üretilir ve **işaretlenen tüm listelerde geçerlidir**; her liste için ayrı link gerekmez.
-   Linkler `https://dmo-sarf-ist.web.app/service?token=<token>` biçimindedir ve adres
-   [firebase-config.js](public/js/firebase-config.js) içindeki `PORTAL_BASE_URL` ile sabittir.
-   - Servis listesinde her satırda **📚 N liste** rozeti görünür (üzerine gelince liste adları).
-   - **📚 düğmesi** ile servisin gördüğü listeler sonradan değiştirilebilir; **link aynı kalır**,
-     servis yeni listeyi portalda görmeye başlar.
+   Tarih aralığı boş bırakılırsa **süresiz** olur.
+   - Servis listesinde her satırda süre rozeti görünür: `süresiz` · `3 gün kaldı` ·
+     `2 saat sonra` (henüz başlamadı) · `süre doldu`.
+   - **⚙️ düğmesi** → *Servis Ayarları*: geçerli listeler **ve** talep tarih aralığı birlikte
+     değiştirilir; **link aynı kalır** (dağıtılmış linki yenilemeniz gerekmez).
+     Hızlı düğmeler: `+7 / +15 / +30 gün`, `Bitişi kaldır`.
+   - **Süre dolduğunda** portal salt-okunur olur: yeni istek eklenemez/değiştirilemez,
+     mevcut istekler görüntülenip yazdırılabilir. Bu kural **sunucuda da** denetlenir
+     (`firestore.rules` → `sureGecerli`) — tarayıcı saati değiştirilerek atlatılamaz.
    - **🗑** ile servis tek listeden çıkarılır; başka listelerde bağlıysa link oralarda geçerli kalır
      (o listenin talepleri silinir). Son liste de kaldırılırsa link tamamen geçersiz olur.
    - Servis adı değiştirildiğinde bağlı olduğu **tüm listelerdeki** kayıtlar birlikte güncellenir.
