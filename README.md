@@ -654,7 +654,37 @@ ile tek seferde ekleyebilirsiniz. Ancak eski talepler ve kişi listesi bu yolla 
 
 > Eski veriler silinmez; internet modu (`dmo-sarf-ist.web.app`) çalışmaya devam eder.
 
-#### E) Kurumda yapılacak 3 test (5 dakika)
+#### E) Servis linklerini dağıtma (Excel)
+
+Tüm servis ve kişi linklerini tek belgede indirmek için:
+
+- Üst çubuk → **🔗 Link Listesi**, veya
+- Sol menü **3 · Servisler** → **📥 Link Listesi (Excel)**
+
+Oluşan dosya (`link-listesi-YYYY-AA-GG.xlsx`) 4 sayfa içerir:
+
+| Sayfa | İçerik |
+|---|---|
+| **Servis Linkleri** | #, servis adı, geçerli olduğu listeler, tam adres, kod, geçerlilik, durum |
+| **Kişiler** | Genel linkten eklenen kişiler: ad, ünvan, branş, birim, tam adres, durum (Aktif/Pasif) |
+| **Genel Linkler** | Link adı, birim, kişi sayısı, listeler, tam adres, PIN (gizli) |
+| **Nasıl Kullanılır** | Adres tabanı, sayılar, kısa kullanım notu |
+
+**"Durum" sütunu** süresi dolmuş linkleri `Süre doldu` olarak işaretler; geçerlilik
+sütunu `Bitiş: 13.12.2026 23:46 · Geçerli` / `· DOLDU` biçiminde ayrıntı verir.
+Böylece hangi servise hangi linkin verildiği ve hangisinin yenilenmesi gerektiği
+tek listeden görülür.
+
+> Adres tabanı moda göre değişir: kurum içi modda `http://<sunucu-ip>:8080/service?token=…`,
+> internet modunda `https://dmo-sarf-ist.web.app/service?token=…`.
+> **Sunucu IP'si değişirse liste yeniden indirilmelidir.**
+
+> **Ölçüldü:** kurum içi modda 3 servis + 2 kişi + 1 genel link → 4 sayfa,
+> 24 KB geçerli `.xlsx` (PK imzası, 4 çalışma sayfası). İnternet modunda gerçek
+> Firestore verisiyle 3 servis + 3 kişi + 1 genel link; adresler
+> `https://dmo-sarf-ist.web.app/...` olarak üretildi.
+
+#### F) Kurumda yapılacak 3 test (5 dakika)
 
 | Test | Adres | Kurum içi modda beklenen |
 |---|---|---|
@@ -665,7 +695,7 @@ ile tek seferde ekleyebilirsiniz. Ancak eski talepler ve kişi listesi bu yolla 
 Ölçülen sonuç: admin paneli açılışında **16 istek**, hepsi `http://<sunucu>:8080/...`;
 **harici istek: 0**.
 
-#### F) Otomatik başlatma
+#### G) Otomatik başlatma
 
 Bilgisayar her açıldığında sunucunun kendiliğinden başlaması için:
 
@@ -693,7 +723,7 @@ schtasks /create /tn "DMO Sarf Istek Veri Sunucusu" ^
 Sunucu bilgisayar uykuya geçmesin: *Güç ve uyku ayarları → Uyku: Hiçbir zaman*.
 Dizüstü ise kapak kapatıldığında uyumasın: *Güç seçenekleri → Kapak kapatıldığında: Hiçbir şey yapma*.
 
-#### G) Ölçülen eşzamanlılık ve hız (dosya modu)
+#### H) Ölçülen eşzamanlılık ve hız (dosya modu)
 
 | Ölçüm | Yerel disk | Ortak klasör (SMB) |
 |---|---|---|
@@ -712,12 +742,12 @@ Dizüstü ise kapak kapatıldığında uyumasın: *Güç seçenekleri → Kapak 
 > Firestore'da (`FieldPath` ile tek alan) hem dosya modunda (sunucuda tek yazma kuyruğu)
 > kayıp yok.
 
-#### H) Dosya güncellemesi
+#### I) Dosya güncellemesi
 
 Program dosyaları sunucu klasöründeyse yeni sürümü **yalnızca bir kez** kopyalamak yeterli.
 Güncelleme sonrası tarayıcıda `Ctrl+F5` (sunucu `no-cache` başlığı gönderir).
 
-#### I) Alternatifler (dosya modu kullanılamıyorsa)
+#### J) Alternatifler (dosya modu kullanılamıyorsa)
 
 | Seçenek | Yapılan | Sonuç adres |
 |---|---|---|

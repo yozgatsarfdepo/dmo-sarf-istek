@@ -2979,6 +2979,182 @@ async function openIdModal() {
 
 $('logBtn').onclick = () => openLogModal().catch(e => alert('Günlük açılamadı: ' + (e && e.message ? e.message : e)));
 
+/* ---------------- Link dağıtım listesi (Excel) ---------------- */
+// Servislere hangi linkin verildiğini tek belgede toplar: servis adı, geçerli
+// olduğu listeler, tam adres, süre durumu. Kişiler ayrı sayfada.
+// Sekme yapıştırması için düz metin sütunu da var.
+function sureMetni(s) {
+  const bas = String((s && s.baslangic) || '');
+  const bit = String((s && s.bitis) || '');
+  if (!bas && !bit) return 'Süresiz';
+  const p = [];
+  if (bas) p.push('Başlangıç: ' + fmtDt(bas));
+  if (bit) p.push('Bitiş: ' + fmtDt(bit));
+  const bm = bit ? new Date(bit).getTime() : null;
+  if (bm && !isNaN(bm)) p.push(Date.now() > bm ? 'DOLDU' : 'Geçerli');
+  return p.join(' · ');
+}
+
+function fmtDt(v) {
+  const s = String(v || '');
+  if (!s) return '';
+  const d = new Date(s);
+  if (isNaN(d.getTime())) return s;
+  const p = n => String(n).padStart(2, '0');
+  return `${p(d.getDate())}.${p(d.getMonth() + 1)}.${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function donemAdi(id) {
+  const d = (STATE.donemler || []).find(x => x.id === String(id));
+  return d ? String(d.ad || d.id) : String(id);
+}
+
+async function linkListesiExcel() {
+  if (linkListesiExcel._calisiyor) return;
+  linkListesiExcel._calisiyor = true;
+  const dugmeler = [$('linkListeBtn'), $('linkListeBtn2')].filter(Boolean);
+  dugmeler.forEach(b => { b.disabled = true; });
+  try {
+    await linkListesiExcelGovde();
+  } finally {
+    linkListesiExcel._calisiyor = false;
+    dugmeler.forEach(b => { b.disabled = false; });
+  }
+}
+
+async function linkListesiExcelGovde() {
+  if (!XLSX) toast('Excel kütüphanesi yükleniyor...');
+  const hazir = await ensureXlsx();
+  if (!hazir) return alert('Excel kütüphanesi yüklenemedi. Yerel kütüphane ve internet bağlantınızı kontrol edin.');
+
+  toast('Servis ve kişi listeleri toplanıyor…');
+  // Tüm dönemlerin servislerini topla (aynı token birden çok listede olabilir).
+  const gorulen = new Set();
+  const servisler = [];
+  const kisiler = [];
+
+  const donemIdleri = (STATE.donemler || []).map(d => d.id);
+  for (const donemId of donemIdleri) {
+    let liste = [];
+    try {
+      liste = (donemId === STATE.activeDonemId && STATE.donem && STATE.donem.services)
+        ? STATE.donem.services
+        : await api.listServices(donemId);
+    } catch (e) { continue; }
+    for (const s of liste) {
+      const t = String(s.token || '');
+      if (!t || gorulen.has(t)) continue;
+      gorulen.add(t);
+      (s.tip === 'kisi' ? kisiler : servisler).push(s);
+    }
+  }
+
+  if (!servisler.length && !kisiler.length) return toast('Henüz servis linki yok');
+
+  const tarih = new Date().toISOString().slice(0, 10);
+
+  // ---- Sayfa 1: Servis linkleri
+  const aoa = [[
+    '#', 'Servis', 'Geçerli olduğu listeler', 'Link (tam adres)',
+    'Kod', 'Geçerlilik', 'Durum'
+  ]];
+  servisler
+    .slice()
+    .sort((a, b) => TR_COLLATOR.compare(String(a.name || ''), String(b.name || '')))
+    .forEach((s, i) => {
+      const listeler = (Array.isArray(s.listeler) && s.listeler.length ? s.listeler : [STATE.activeDonemId])
+        .map(donemAdi).join(' · ');
+      const bit = String(s.bitis || '');
+      const bm = bit ? new Date(bit).getTime() : null;
+      aoa.push([
+        i + 1,
+        String(s.name || ''),
+        listeler,
+        serviceUrl(s.token),
+        String(s.token),
+        sureMetni(s),
+        bm && !isNaN(bm) && Date.now() > bm ? 'Süre doldu' : 'Aktif'
+      ]);
+    });
+
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [{ wch: 5 }, { wch: 26 }, { wch: 34 }, { wch: 62 }, { wch: 26 }, { wch: 34 }, { wch: 12 }];
+  XLSX.utils.book_append_sheet(wb, ws, 'Servis Linkleri');
+
+  // ---- Sayfa 2: Kişiler (genel linkten eklenenler)
+  if (kisiler.length) {
+    const ka = [['#', 'Ad Soyad', 'Ünvan', 'Branş', 'Birim', 'Link (tam adres)', 'Kod', 'Durum']];
+    kisiler
+      .slice()
+      .sort((a, b) => TR_COLLATOR.compare(String(a.name || ''), String(b.name || '')))
+      .forEach((k, i) => {
+        const kisi = k.kisi || {};
+        ka.push([
+          i + 1,
+          String(k.name || ''),
+          String(kisi.unvan || ''),
+          String(kisi.brans || ''),
+          String(kisi.birim || ''),
+          serviceUrl(k.token),
+          String(k.token),
+          k.aktif === false ? 'Pasif' : 'Aktif'
+        ]);
+      });
+    const kw = XLSX.utils.aoa_to_sheet(ka);
+    kw['!cols'] = [{ wch: 5 }, { wch: 28 }, { wch: 16 }, { wch: 20 }, { wch: 20 }, { wch: 62 }, { wch: 26 }, { wch: 10 }];
+    XLSX.utils.book_append_sheet(wb, kw, 'Kişiler');
+  }
+
+  // ---- Sayfa 3: Genel (kişi) linkleri
+  try {
+    const linkler = await api.listGenelLinkler();
+    if (linkler && linkler.length) {
+      const ga = [['#', 'Link adı', 'Birim', 'Kişi', 'Listeler', 'Link (tam adres)', 'Geçerlilik', 'PIN']];
+      linkler.forEach((l, i) => {
+        const kisiSayisi = Object.keys(l.kisiler || {}).length;
+        ga.push([
+          i + 1,
+          String(l.ad || ''),
+          String(l.birim || ''),
+          kisiSayisi,
+          (l.donemler || []).map(donemAdi).join(' · '),
+          genelUrl(l.kod),
+          sureMetni({ baslangic: dtYerel(l.baslangic), bitis: dtYerel(l.bitis) }),
+          l.pin ? 'Var (' + String(l.pin).replace(/./g, '•') + ')' : 'Yok'
+        ]);
+      });
+      const gw = XLSX.utils.aoa_to_sheet(ga);
+      gw['!cols'] = [{ wch: 5 }, { wch: 30 }, { wch: 20 }, { wch: 7 }, { wch: 34 }, { wch: 56 }, { wch: 34 }, { wch: 14 }];
+      XLSX.utils.book_append_sheet(wb, gw, 'Genel Linkler');
+    }
+  } catch (e) { /* genel link yoksa sayfa eklenmez */ }
+
+  // ---- Sayfa 4: Kullanım notu
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
+    ['Link Dağıtım Listesi'],
+    ['Oluşturulma', fmtDt(new Date().toISOString())],
+    ['Adres tabanı', String(PORTAL_BASE_URL || location.origin)],
+    ['Servis sayısı', servisler.length],
+    ['Kişi sayısı', kisiler.length],
+    [],
+    ['Nasıl kullanılır?'],
+    ['1) "Link (tam adres)" sütununu kopyalayıp ilgili servise gönderin.'],
+    ['2) Servis linki, geçerli olduğu tüm listelerde çalışır; servis girişte listeyi kendisi seçer.'],
+    ['3) Bu adres yalnızca kurum ağında açılır (sunucu bilgisayar açık olmalı).'],
+    ['4) Sunucu IP adresi değişirse linkler değişir — yeni listeyi indirin.'],
+    ['5) "Durum" sütunu süresi dolmuş linkleri gösterir (DOLDU).']
+  ]), 'Nasıl Kullanılır');
+
+  xlsxKaydet(wb, `link-listesi-${tarih}.xlsx`);
+  toast(`${servisler.length} servis · ${kisiler.length} kişi dışa aktarıldı`);
+}
+
+const linkListeBtn = $('linkListeBtn');
+if (linkListeBtn) linkListeBtn.onclick = () => linkListesiExcel().catch(e => alert('Liste oluşturulamadı: ' + ((e && e.message) || e)));
+const linkListeBtn2 = $('linkListeBtn2');
+if (linkListeBtn2) linkListeBtn2.onclick = () => linkListesiExcel().catch(e => alert('Liste oluşturulamadı: ' + ((e && e.message) || e)));
+
 // Şartnameler ayrı ekran: üst çubuk düğmesi + sol menüdeki kısa yol.
 const sartBtn = $('sartBtn');
 if (sartBtn) sartBtn.onclick = () => sartModalAc();
