@@ -566,8 +566,9 @@ async function kaydetModal(key) {
     STATE.requests[key] = STATE.requests[key] || {};
     STATE.requests[key][STATE.selectedServiceId] = v;
     STATE.requestInfo[key] = STATE.requestInfo[key] || {};
+    // Servis kendi miktarını yazdı: yönetici işareti ve eski değer kalkar.
     STATE.requestInfo[key][STATE.selectedServiceId] = {
-      miktar: v, tarih: (res && res.tarih) || new Date().toISOString()
+      miktar: v, tarih: (res && res.tarih) || new Date().toISOString(), y: false, e: null
     };
     $('modalRoot').innerHTML = '';
     toast('İstek kaydedildi');

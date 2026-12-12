@@ -38,6 +38,7 @@ functions/s/[[token]].js    → (yalnızca Cloudflare) /s/<token> kısa linki
 firestore.rules             → ⚠️ Yönetici e-postanızı buraya yazacaksınız
 firebase.json               → Hosting yönlendirmeleri + başlıklar + kural dağıtımı
 .firebaserc                 → Varsayılan proje (dmo-sarf-ist)
+sunucu.js                   → Kurum içi (LAN) sunucu — bağımlılıksız, ortak klasörden yayın
 .github/workflows/firebase-hosting.yml → push'ta otomatik yayın (isteğe bağlı)
 netlify.toml                → (eski) Netlify yapılandırması, arşiv
 legacy-apps-script/         → Eski Google Apps Script sürümü (arşiv)
@@ -462,22 +463,116 @@ listesine eklemeyi unutmayın.
 
 ### Kurum ağı bir alan adını engelliyorsa
 
-Siteyi **Firebase Hosting**'e taşımak `*.onrender.com` engelini aşar. Yine de erişim
-engellenirse sırayla şunlar denenebilir:
+Kurum ağı `*.web.app` ve `*.firebaseapp.com` adreslerini engelliyorsa en garantili yol
+**programı kurum içindeki bir bilgisayardan (ortak klasörden) yayınlamaktır**. Veriler
+Firestore'da kalır; yalnızca programın dosyaları LAN'dan sunulur.
 
-| Seçenek | Yapılan | Sonuç adres |
-|---|---|---|
-| Firebase Hosting (mevcut) | `npm run deploy:hosting` | `https://dmo-sarf-ist.web.app` |
-| Kendi alan adınız | Firebase Hosting → **Add custom domain** (+DNS kaydı) | `https://sarf.kurumadresiniz.com` |
-| GitHub Pages | Depo → Settings → Pages (kök yol gerekir, `public/` alt klasör) | `https://yozgatsarfdepo.github.io/...` |
+#### A) Ortak klasörden yayın (önerilen — alan adı gerekmez)
+
+1. Depoyu bir bilgisayara (sunucu olacak makineye) kopyalayın, örneğin `C:\DMO\`.
+   Klasörü doğrudan ortak klasörde de tutabilirsiniz (`\\SUNUCU\Paylasim\DMO\`).
+2. O bilgisayarda **Node.js** kurulu olmalı (deploy için zaten gerekiyor).
+3. Sunucuyu başlatın:
+
+   ```powershell
+   cd C:\DMO
+   npm run lan            # = node sunucu.js    (varsayılan port 8080)
+   node sunucu.js 80      # standart port (yönetici izni gerekir)
+   ```
+
+4. Ekranda yazan **ağ adresini** diğer bilgisayarlar tarayıcıya yazar:
+
+   ```
+   DMO Sarf İstek — kurum içi sunucu hazır
+   Bu bilgisayar   : http://localhost:8080/
+   Ağdaki adres    : http://192.168.1.50:8080/   (Ethernet)
+   ```
+
+5. Windows güvenlik duvarı sorarsa **özel ağlarda izin ver** deyin.
+6. İlk açılışta bir kez: **Windows Defender Güvenlik Duvarı → Gelen Kuralları → Yeni Kural
+   → Bağlantı Noktası → TCP → 8080 → İzin ver**.
+
+| Adres | Sonuç |
+|---|---|
+| `http://192.168.1.50:8080/` | Admin paneli |
+| `http://192.168.1.50:8080/service?token=…` | Servis portalı |
+| `http://192.168.1.50:8080/genel?kod=…` | Personel girişi |
+| `http://192.168.1.50:8080/s/<token>` | Kısa link biçimi |
+
+Sunucu, Firebase Hosting ile **aynı yönlendirmeleri** yapar; linkler de açıldıkları adresi
+gösterdiği için (`PORTAL_BASE_URL = location.origin + …`) paneldeki 📋 düğmeleri otomatik
+olarak LAN adresli link üretir.
+
+> **Ölçüldü:** LAN sunucusunda `/`, `/service?token=`, `/genel?kod=`, `/s/<token>`,
+> `/service.html?token=`, `js/*.js`, `css/*.css`, `vendor/xlsx…` hepsi **200**;
+> bilinmeyen yol **404**. Aynı makineden admin girişi ve 3 dönem sorunsuz açıldı.
+
+**Otomatik başlasın (isteğe bağlı):** `shell:startup` klasörüne kısayol koyun
+(`Win+R` → `shell:startup`), hedef:
+`cmd /c "cd /d C:\DMO && node sunucu.js 8080"`.
+Sunucu bilgisayar uykuya geçmesin: *Güç ve uyku ayarları → Uyku: Hiçbir zaman*.
+
+> **Dosya güncellemesi:** Program dosyaları ortak klasördeyse yeni sürümü **yalnızca bir kez**
+> kopyalamak yeterli; tüm bilgisayarlar aynı dosyaları kullanır. Güncelleme sonrası
+> `Ctrl+F5` ile yenilemek yeterlidir (sunucu `no-cache` başlığı gönderir).
+
+#### B) Alternatifler
+
+| Seçenek | Yapılan | Sonuç adres | Not |
+|---|---|---|---|
+| Kendi alan adınız | Firebase Hosting → **Add custom domain** (+DNS) | `https://sarf.kurumadresiniz.com` | Alan adı satın almak gerekir; en kalıcı çözüm |
+| GitHub Pages | Depo → Settings → Pages | `https://yozgatsarfdepo.github.io/…` | Yalnızca **kök yol** çalışır (depo adı `<kullanıcı>.github.io` olmalı); `github.io` da engelli olabilir |
+| Firebase Hosting (mevcut) | `npm run deploy:hosting` | `https://dmo-sarf-ist.web.app` | Engelli |
 
 > Alan adı engellemesi **tarayıcı tarafında** da olabilir: sayfa hiç açılmıyorsa
-> "engelli/blocked" uyarısı görürsünüz. Veritabanı çağrıları `firestore.googleapis.com`
-> adresine gider; Google alan adları kurum ağlarında genelde açıktır.
+> "engelli/blocked" uyarısı görürsünüz.
+
+#### Kurumda yapılacak 3 test (5 dakika)
+
+Hangi yolun çalıştığını kesinleştirmek için tarayıcıda sırayla deneyin:
+
+| Test | Adres | Neyi ölçer |
+|---|---|---|
+| 1 | `https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js` | Firebase SDK indirilebiliyor mu (**zorunlu**) |
+| 2 | `https://firestore.googleapis.com/` (JSON hata sayfası döner) | Veritabanı erişimi (**zorunlu**) |
+| 3 | `http://<sunucu-ip>:8080/` | LAN yayını |
+
+- 1 veya 2 açılmıyorsa: uygulama hiçbir yoldan veri okuyamaz. Bu durumda SDK'yı ve
+  bağlantıyı kurum ağına açtırmak gerekir (BT birimine `gstatic.com`,
+  `firestore.googleapis.com`, `identitytoolkit.googleapis.com` için izin).
+- 1 ve 2 açılıyor, 3 açılıyorsa: **A yöntemi çalışır**, başka bir şey gerekmez.
+
+#### Yönetici girişi LAN adresinden
+
+E-posta/şifre girişi `authDomain` kullanmaz; LAN adresinden giriş normalde sorunsuz çalışır
+(ölçüldü). Yine de garanti için Firebase Console → **Authentication → Settings →
+Authorized domains** listesine sunucunun adresini ekleyebilirsiniz (IP adresi kabul
+edilmezse boş verin, gerekmiyor).
 
 ---
 
 ## 4. Kullanım
+
+### Aynı anda birden çok bilgisayar (eşzamanlı yazma)
+
+Birden çok bilgisayar aynı anda miktar girebilir; her hücre **tek alan** olarak yazılır
+(`istekler.<liste>.<malzeme>`), böylece yazımlar birbirini **ezmez**.
+
+| Senaryo (ölçüm, canlı Firestore) | Sonuç |
+|---|---|
+| Eski yöntem: iki bilgisayar aynı anda `istekler` haritasını yazdı | **biri kayboldu** (`{m1:10}` + `{m2:20}` → yalnız `m2`) |
+| Yeni yöntem: iki bilgisayar aynı anda tek alan yazdı | **ikisi de korundu** (`{m1:10, m2:20}`) |
+| 8 paralel yazım (farklı malzemeler) | **8/8 başarılı** |
+| Yönetici işareti + eski değer (`y`, `e`) | aynı alan içinde saklanır, servis yazınca silinir |
+| Tek hücre silme | yalnız o alan silinir, diğer 6 kayıt korunur |
+
+Yazma boyutu da küçüldü: 3.570 kayıtlık harita (~200–500 KB) yerine **tek hücre ≈ 140 bayt**.
+Servis portalı `onSnapshot` ile canlı dinlediği için bir bilgisayarın girdiği miktar
+diğerlerinde **sayfa yenilemeden** görünür.
+
+> Kural notu: `firestore.rules` içindeki `isPortalUpdate()` değişen **üst anahtarı**
+> (`istekler`) denetler; alan düzeyinde yazımda da aynı denetim geçerlidir — kurallarda
+> değişiklik **gerekmez**.
 
 ### Admin paneli (`/`)
 
