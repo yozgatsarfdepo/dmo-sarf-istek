@@ -1,0 +1,162 @@
+﻿================================================================
+ DMO SARF İSTEK  —  KURUM İÇİ (YEREL AĞ) SÜRÜMÜ
+ Kurulum ve kullanım kılavuzu
+================================================================
+
+Bu klasör, programı KURUM AĞINDA çalıştırmak için gereken her şeyi içerir.
+İnternet gerekmez. *.web.app / firebaseapp.com / gstatic.com adreslerine
+HİÇ istek gitmez.
+
+----------------------------------------------------------------
+1) GEREKENLER
+----------------------------------------------------------------
+· Node.js (LTS) kurulu olmalı          → https://nodejs.org
+  Kurulumdan sonra bilgisayarı yeniden başlatın.
+· Programı çalıştıracak bir bilgisayar (sürekli açık kalmalı)
+· Veri için ortak klasör (isteğe bağlı, önerilir):
+      \\10.166.0.33\tıbbi_sarf_depo\dmo-veri
+
+----------------------------------------------------------------
+2) AYAR (tek dosya)
+----------------------------------------------------------------
+"dmo-ayarlar.txt" dosyasını Not Defteri ile açın.
+
+  a) Ortak klasör kullanacaksanız şu satırın başındaki # işaretini silin:
+
+        #VERI_KLASORU=\\10.166.0.33\tıbbi_sarf_depo\dmo-veri
+
+     →  VERI_KLASORU=\\10.166.0.33\tıbbi_sarf_depo\dmo-veri
+
+  b) Hiçbir şey değiştirmezseniz veri, bu klasörün içindeki "veri"
+     klasöründe tutulur (tek bilgisayarda denemek için en kolay yol).
+
+  c) 8080 portu başka bir program tarafından kullanılıyorsa PORT satırını
+     değiştirin (ör. PORT=8081).
+
+Değer yazarken TIRNAK KULLANMAYIN.
+
+----------------------------------------------------------------
+3) BAŞLAT
+----------------------------------------------------------------
+"baslat.cmd" dosyasına ÇİFT TIKLAYIN.
+
+Ekranda şuna benzer bir bilgi çıkar:
+
+    Bu bilgisayar : http://localhost:8080/
+    Ağdaki adres  : http://10.166.0.45:8080/
+    Veri klasörü  : \\10.166.0.33\tıbbi_sarf_depo\dmo-veri
+    İlk şifre     : admin
+
+ÖNEMLİ: Bu pencereyi KAPATMAYIN. Kapanırsa servisler bağlanamaz.
+        Pencereyi küçültebilirsiniz.
+
+Açılmazsa:
+  · "Node.js kurulu değil" diyorsa → Node.js kurun, yeniden başlatın.
+  · "veri klasörüne ulaşılamıyor" diyorsa → ağ paylaşımı erişilebilir mi?
+    Gezgin'de açmayı deneyin; gerekiyorsa bir kez bağlanın:
+        net use V: \\10.166.0.33\tıbbi_sarf_depo /user:KURUM\kullanici
+    ve dmo-ayarlar.txt içine  VERI_KLASORU=V:\dmo-veri  yazın.
+  · "port başka bir program tarafından kullanılıyor" diyorsa →
+    dmo-ayarlar.txt içindeki PORT değerini değiştirin.
+  · "SUNUCU ZATEN ÇALIŞIYOR" diyorsa → program zaten açık, sorun yok.
+
+----------------------------------------------------------------
+4) İLK GİRİŞ
+----------------------------------------------------------------
+Tarayıcıda:  http://localhost:8080/        (sunucu bilgisayarda)
+             http://<ağ-adresi>:8080/      (diğer bilgisayarlarda)
+
+Şifre: admin
+
+Girdikten sonra üst çubuktaki  "Şifre"  düğmesinden şifreyi DEĞİŞTİRİN.
+
+----------------------------------------------------------------
+5) ESKİ (İNTERNET) VERİLERİNİ AKTARMA
+----------------------------------------------------------------
+Panelde sol menüde  "6 · Aktarım"  kartı vardır.
+
+  1. "Firestore'dan Aktar" düğmesine basın
+  2. Firebase yönetici e-postası + şifresini yazın
+  3. "Aktarımı Başlat"
+
+Dönemler, malzemeler, servis linkleri, talepler, kişiler ve şartname
+dosyaları bu sunucuya kopyalanır. Aynı işlem tekrar edilebilir;
+mükerrer kayıt oluşmaz.
+
+NOT: Bu adım için İNTERNET gerekir (Firebase'e bağlanır). Kurum ağı
+engelliyorsa aktarımı evde / internet olan bir ağda yapın; veri klasörü
+ortak klasördeyse kurumdaki sunucu aynı veriyi görür.
+
+----------------------------------------------------------------
+6) SERVİSLERE LİNK DAĞITIMI
+----------------------------------------------------------------
+Panelde üst çubuk →  "Link Listesi"  (Excel)
+
+4 sayfalık bir dosya iner:
+  · Servis Linkleri  (adres + kod + geçerlilik + durum)
+  · Kişiler          (genel linkten eklenen personel)
+  · Genel Linkler    (kişi linkleri, PIN gizli)
+  · Nasıl Kullanılır
+
+Linkleri ilgili servislere gönderin. Servis linki, geçerli olduğu tüm
+listelerde çalışır; servis girişte listeyi kendisi seçer.
+
+Sunucu bilgisayarın IP adresi değişirse linkler de değişir; yeni listeyi
+indirip yeniden dağıtın. Bu yüzden sabit IP kullanmanız önerilir.
+
+----------------------------------------------------------------
+7) BİLGİSAYAR AÇILINCA OTOMATİK BAŞLATMA
+----------------------------------------------------------------
+"kur-otomatik-baslat.cmd" dosyasına çift tıklayın.
+(Yönetici hakkı gerekmez.)
+
+Kaldırmak için: "kaldir-otomatik-baslat.cmd"
+
+Sunucu bilgisayar uykuya geçmesin:
+  Güç ve uyku ayarları → Uyku: Hiçbir zaman
+
+----------------------------------------------------------------
+8) YEDEK
+----------------------------------------------------------------
+· Panelden: tarayıcıda  http://localhost:8080/api/yedek  (yönetici girişi
+  yapılmışken) → ZIP iner. Dönemler, malzemeler, talepler, şartnameler,
+  günlük ve ayarlar tek dosyada.
+· Elle: veri klasörünü (dmo-ayarlar.txt'deki VERI_KLASORU) olduğu gibi
+  kopyalayın.
+
+İçinde: donemler\  istekler\  sartnameler\  gunluk\  yedek\
+        ayarlar.json  servisler.json  genel-linkler.json
+
+----------------------------------------------------------------
+9) GÜNCELLEME
+----------------------------------------------------------------
+Yeni sürüm geldiğinde değişen dosyaları bu klasöre kopyalayın
+(program klasörüne değil, bu paket klasörüne) ve sunucuyu yeniden
+başlatın. Tarayıcıda Ctrl+F5 yapın.
+
+Veri klasörü ayrı olduğu için güncelleme verilerinizi ETKİLEMEZ.
+
+----------------------------------------------------------------
+10) GÜNLÜK KULLANIM ÖZETİ
+----------------------------------------------------------------
+Yönetici:
+  · Dönem oluştur → Excel yükle → servis linki oluştur
+  · İstekleri tabloda gör, gerekirse miktar belirle
+  · Şartname yükle (üst çubuk → Şartnameler)
+  · Günlük (kim ne değiştirdi) ve Rapor
+
+Servisler:
+  · Kendi linklerini açar, listeyi seçer, miktar girer
+  · "İsteklerim" sekmesinde kendi taleplerini görür
+  · Yazdır ile taahhüt/imza sayfası alır
+
+Bu klasördeki dosyalar hakkında:
+  baslat.cmd                 → sunucuyu başlatır
+  dmo-ayarlar.txt            → veri klasörü + port
+  veri-sunucu.js             → sunucu programı
+  veri-depo.js               → veri deposu
+  public\                    → programın kendisi (arayüz)
+  kur-.../kaldir-...cmd      → otomatik başlatma
+  README.md                  → ayrıntılı teknik doküman
+
+================================================================

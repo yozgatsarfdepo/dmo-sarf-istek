@@ -554,7 +554,56 @@ node veri-sunucu.js 8080 "D:\DMO-veri"        # klasörü elle seç
 node veri-sunucu.js 8080 "V:\dmo-veri"        # sürücü harfi bağlanmış paylaşım
 ```
 
-#### B) Veri klasörünü nereye koyalım?
+#### B) Kurum paketi (`DMO_istek_kurum`) — kurumda çalıştırılacak klasör
+
+Kurumda ihtiyaç duyulan **tüm dosyalar tek klasörde** toplanır; kaynak kodun
+tamamını (`.github`, `functions`, `firestore.rules`, `legacy-apps-script`,
+`veri/` …) taşımaya gerek yoktur.
+
+```powershell
+npm run kurum-paket                      # varsayılan hedefe eşitler
+npm run kurum-paket -- --kontrol         # yalnızca farkları gösterir, yazmaz
+npm run kurum-paket -- "D:\DMO_istek_kurum"   # başka hedef
+```
+
+Varsayılan hedef, depo klasörünün **bir üstündeki** `DMO_istek_kurum` klasörüdür
+(yani git dışında — yanlışlıkla commit edilmez).
+
+Pakete girenler (32 dosya · ~1,4 MB):
+
+| Dosya / klasör | İşi |
+|---|---|
+| `baslat.cmd` | Sunucuyu başlatır (çift tıkla) |
+| `dmo-ayarlar.txt` | Veri klasörü + port |
+| `veri-sunucu.js`, `veri-depo.js` | Sunucu + dosya deposu |
+| `public/` | Programın kendisi (arayüz, yerel Excel kütüphanesi dahil) |
+| `package.json` | `npm run veri` / `npm run sifre` |
+| `kur-otomatik-baslat.cmd`, `kaldir-otomatik-baslat.cmd` | Otomatik başlatma |
+| `KURUM-OKU-BENI.txt` | Kurulum kılavuzu (yazdırılabilir, sade dil) |
+| `README.md` | Teknik doküman |
+
+**Eşitleme akıllıdır:**
+
+- Yalnızca **değişen** dosyalar kopyalanır (SHA-256 karşılaştırması) —
+  aynı paketi tekrar çalıştırmak 0 dosya kopyalar.
+- Hedefte `.kurum-paket.json` listesi tutulur. Paketten **çıkarılan** dosyalar
+  yalnızca bu listede varsa silinir; kullanıcının koyduğu dosyalara
+  (ör. `veri` klasörü) **dokunulmaz**.
+- `veri/` klasörü pakete **asla** girmez — her kurulumun kendi verisi olur.
+- Hedef, kaynak klasörün içindeyse araç çalışmayı reddeder (kendini kopyalamaz).
+
+**Güncelleme akışı:** kodda değişiklik olduğunda `npm run kurum-paket` çalıştırılır,
+rapor "Güncellenen: 1 · public/js/admin.js" gibi ne değiştiğini söyler.
+Sonra paket klasörü kurum bilgisayarına kopyalanır (veya yalnızca değişen dosya).
+`veri` klasörü ayrı olduğu için güncelleme verileri etkilemez.
+
+> **Ölçüldü:** paket klasöründen `node veri-sunucu.js` ile sunucu açıldı —
+> admin girişi, dönem oluşturma, 50 malzeme yükleme, matris (50 satır),
+> servis portalı (50 malzeme) çalıştı. **29 istek / 0 harici istek** (panel),
+> **14 istek / 0 harici istek** (servis portalı). İkinci `kurum-paket`
+> çalıştırması: `Yeni 0 · Güncellenen 0 · Değişmedi 32`.
+
+#### C) Veri klasörünü nereye koyalım?
 
 | Yer | Ne zaman | Ölçülen hız |
 |---|---|---|
@@ -599,14 +648,14 @@ Kontrol listesi:
 > `ı` içeren ağ yolunda depo sorunsuz çalıştı (96 yazma/sn). Yine de sorun yaşarsanız
 > sürücü harfi (`V:\`) yöntemini kullanın.
 
-#### C) Yedekleme
+#### D) Yedekleme
 
 - **Otomatik ZIP:** `http://192.168.1.50:8080/api/yedek` (yönetici oturumu ile) —
   dönemler, malzemeler, talepler, şartname dosyaları, günlük ve ayarlar tek ZIP'te.
 - **Manuel:** veri klasörünü (`C:\DMO\veri`) olduğu gibi kopyalayın.
   İçinde `donemler/`, `istekler/`, `sartnameler/`, `gunluk/`, `yedek/` ve `ayarlar.json` var.
 
-#### D) Mevcut (internet) verisini kurum içi moda taşımak — tek düğme
+#### E) Mevcut (internet) verisini kurum içi moda taşımak — tek düğme
 
 İki mod **ayrı** veri tutar. Dosya modu boş başlar; mevcut veriyi aktarmak için
 programa gömülü araç vardır. **Excel yüklemek veya şartname klasörü seçmek gerekmez.**
@@ -654,7 +703,7 @@ ile tek seferde ekleyebilirsiniz. Ancak eski talepler ve kişi listesi bu yolla 
 
 > Eski veriler silinmez; internet modu (`dmo-sarf-ist.web.app`) çalışmaya devam eder.
 
-#### E) Servis linklerini dağıtma (Excel)
+#### F) Servis linklerini dağıtma (Excel)
 
 Tüm servis ve kişi linklerini tek belgede indirmek için:
 
@@ -684,7 +733,7 @@ tek listeden görülür.
 > Firestore verisiyle 3 servis + 3 kişi + 1 genel link; adresler
 > `https://dmo-sarf-ist.web.app/...` olarak üretildi.
 
-#### F) Kurumda yapılacak 3 test (5 dakika)
+#### G) Kurumda yapılacak 3 test (5 dakika)
 
 | Test | Adres | Kurum içi modda beklenen |
 |---|---|---|
@@ -695,7 +744,7 @@ tek listeden görülür.
 Ölçülen sonuç: admin paneli açılışında **16 istek**, hepsi `http://<sunucu>:8080/...`;
 **harici istek: 0**.
 
-#### G) Otomatik başlatma
+#### H) Otomatik başlatma
 
 Bilgisayar her açıldığında sunucunun kendiliğinden başlaması için:
 
@@ -723,7 +772,7 @@ schtasks /create /tn "DMO Sarf Istek Veri Sunucusu" ^
 Sunucu bilgisayar uykuya geçmesin: *Güç ve uyku ayarları → Uyku: Hiçbir zaman*.
 Dizüstü ise kapak kapatıldığında uyumasın: *Güç seçenekleri → Kapak kapatıldığında: Hiçbir şey yapma*.
 
-#### H) Ölçülen eşzamanlılık ve hız (dosya modu)
+#### I) Ölçülen eşzamanlılık ve hız (dosya modu)
 
 | Ölçüm | Yerel disk | Ortak klasör (SMB) |
 |---|---|---|
@@ -742,12 +791,12 @@ Dizüstü ise kapak kapatıldığında uyumasın: *Güç seçenekleri → Kapak 
 > Firestore'da (`FieldPath` ile tek alan) hem dosya modunda (sunucuda tek yazma kuyruğu)
 > kayıp yok.
 
-#### I) Dosya güncellemesi
+#### J) Dosya güncellemesi
 
 Program dosyaları sunucu klasöründeyse yeni sürümü **yalnızca bir kez** kopyalamak yeterli.
 Güncelleme sonrası tarayıcıda `Ctrl+F5` (sunucu `no-cache` başlığı gönderir).
 
-#### J) Alternatifler (dosya modu kullanılamıyorsa)
+#### K) Alternatifler (dosya modu kullanılamıyorsa)
 
 | Seçenek | Yapılan | Sonuç adres |
 |---|---|---|
