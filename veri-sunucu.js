@@ -780,9 +780,92 @@ async function api(req, res, url) {
     return json(res, 200, { ok: true });
   }
 
+  // ================= AKTARIM (Firestore → dosya) =================
+  // İstemci (tarayıcı) Firestore'dan okur, buraya adım adım gönderir.
+  // Her adım ayrı istek: 591 şartname dosyası tek istekte gönderilmez.
+  if (yol === '/goc/durum' && yontem === 'GET') {
+    return json(res, 200, { hedef: depo.gocDurum(), veriKlasoru: VERI_KOK });
+  }
+
+  if (yol === '/goc/donem' && yontem === 'POST') {
+    const b = await jsonGovde(req);
+    if (!b.id || !b.ad) return json(res, 400, { hata: 'Dönem kimliği ve adı gerekli' });
+    const sonuc = await depo.gocDonemYaz({
+      id: b.id, ad: b.ad, aySure: b.aySure, branslar: b.branslar || [],
+      file: b.file || '', createdAt: b.createdAt || ''
+    }, Array.isArray(b.malzemeler) ? b.malzemeler : []);
+    return json(res, 200, { ok: true, donemId: sonuc.donem.id, adet: sonuc.adet });
+  }
+
+  if (yol === '/goc/servisler' && yontem === 'POST') {
+    const b = await jsonGovde(req);
+    const liste = Array.isArray(b.servisler) ? b.servisler : [];
+    let eklenen = 0;
+    for (const s of liste) {
+      if (!s || !s.token) continue;
+      if (depo.servis(s.token)) continue;
+      depo.servisEkle(s.name || s.ad || 'Servis', s.listeler, {
+        token: s.token, baslangic: s.baslangic, bitis: s.bitis,
+        tip: s.tip, kisi: s.kisi, genelKod: s.genelKod, aktif: s.aktif,
+        createdAt: s.createdAt
+      });
+      eklenen++;
+    }
+    return json(res, 200, { ok: true, eklenen, atlanan: liste.length - eklenen });
+  }
+
+  if (yol === '/goc/istekler' && yontem === 'POST') {
+    const b = await jsonGovde(req);
+    if (!b.token) return json(res, 400, { hata: 'Servis kimliği gerekli' });
+    if (!depo.servis(b.token)) return json(res, 404, { hata: 'Servis bulunamadı: ' + b.token });
+    await depo.istekTopluYaz(b.token, b.dilimler || {});
+    const dilim = depo.istekToken(b.token);
+    const adet = Object.values(dilim).reduce((a, d) => a + Object.keys(d).length, 0);
+    return json(res, 200, { ok: true, adet });
+  }
+
+  if (yol === '/goc/genel-linkler' && yontem === 'POST') {
+    const b = await jsonGovde(req);
+    const linkler = Array.isArray(b.linkler) ? b.linkler : [];
+    const talepler = Array.isArray(b.talepler) ? b.talepler : [];
+    await depo.gocGenelLinklerYaz(linkler, talepler);
+    return json(res, 200, { ok: true, linkler: linkler.length, talepler: talepler.length });
+  }
+
+  if (yol === '/goc/sartname' && yontem === 'POST') {
+    const kod = String(req.headers['x-smt-kodu'] || '').trim();
+    if (!kod) return json(res, 400, { hata: 'SMT kodu eksik' });
+    const ad = decodeURIComponent(String(req.headers['x-dosya-adi'] || kod));
+    const tip = String(req.headers['content-type'] || 'application/octet-stream');
+    const tampon = await govdeOku(req);
+    if (!tampon.length) return json(res, 400, { hata: 'Dosya boş' });
+    const kayit = depo.sartEkle({
+      smtKodu: kod, fileName: ad, size: tampon.length, contentType: tip,
+      lastModified: Number(req.headers['x-degisti'] || 0) || Date.now(),
+      updatedAt: new Date().toISOString()
+    }, tampon);
+    return json(res, 200, { ok: true, boyut: kayit.size });
+  }
+
+  if (yol === '/goc/stok' && yontem === 'POST') {
+    const b = await jsonGovde(req);
+    await depo.gocStokYaz(b.stok || {});
+    return json(res, 200, { ok: true });
+  }
+
+  if (yol === '/goc/bitti' && yontem === 'POST') {
+    const b = await jsonGovde(req);
+    depo.gocSayaclariYenile();
+    await depo.kuyruguBekle();
+    gunluk('Aktarım', 'Firestore verisi aktarıldı', 'dosya modu',
+      `${b.donemler || 0} dönem · ${b.malzemeler || 0} malzeme · ${b.servisler || 0} servis · ` +
+      `${b.istekler || 0} talep satırı · ${b.sartnameler || 0} şartname`);
+    yayinla({ tip: 'goc' });
+    return json(res, 200, { ok: true, hedef: depo.gocDurum() });
+  }
+
   // --- yedek ---
-  if (yol === '/yedek' && yontem === 'GET') {
-    const zip = await depo.yedekZip();
+  if (yol === '/yedek' && yontem === 'GET') {    const zip = await depo.yedekZip();
     const ad = `dmo-yedek-${new Date().toISOString().slice(0, 10)}.zip`;
     res.writeHead(200, {
       'Content-Type': 'application/zip', 'Content-Length': zip.length,

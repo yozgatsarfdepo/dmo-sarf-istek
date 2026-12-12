@@ -179,12 +179,15 @@ class Depo {
   donem(id) { return this.veri.donemler.find(d => d.id === String(id)) || null; }
 
   donemEkle(ad, opts = {}) {
-    const id = 'donem-' + Date.now();
+    const id = opts.id ? String(opts.id) : 'donem-' + Date.now();
+    // Aynı kimlik zaten varsa yeni kayıt açma (aktarım tekrar çalıştırılabilir).
+    const varolan = this.donem(id);
+    if (varolan) return varolan;
     const kayit = {
       id, ad: String(ad || '').trim(),
       aySure: Number(opts.aySure) || 0,
       branslar: [], malzemeUpdatedAt: '',
-      serviceCount: 0, createdAt: new Date().toISOString()
+      serviceCount: 0, createdAt: opts.createdAt || new Date().toISOString()
     };
     this.veri.donemler.push(kayit);
     this.malzemeler.set(id, { updatedAt: '', branslar: [], liste: [] });
@@ -254,14 +257,16 @@ class Depo {
   servis(token) { return this.veri.servisler[String(token)] || null; }
 
   servisEkle(ad, listeler, opts = {}) {
-    const token = crypto.randomBytes(12).toString('hex');
+    // Aktarımda Firestore'daki token korunur ki eski linkler çalışmaya devam etsin.
+    const token = opts.token ? String(opts.token) : crypto.randomBytes(12).toString('hex');
+    if (this.veri.servisler[token]) return this.veri.servisler[token];
     const kayit = {
       token, id: token, name: String(ad || '').trim(),
       listeler: (listeler || []).map(String),
       baslangic: String(opts.baslangic || ''), bitis: String(opts.bitis || ''),
       tip: opts.tip || '', kisi: opts.kisi || null, genelKod: opts.genelKod || '',
       aktif: opts.aktif === undefined ? true : !!opts.aktif,
-      createdAt: new Date().toISOString()
+      createdAt: opts.createdAt || new Date().toISOString()
     };
     this.veri.servisler[token] = kayit;
     this.istekler.set(token, {});
@@ -319,6 +324,110 @@ class Depo {
     if (kayit === null) delete tum[d][k];
     else tum[d][k] = kayit;
     return this.yaz(this.dosyaIstek(token), tum);
+  }
+
+  // Aktarım: bir servisin TÜM listelerdeki taleplerini tek seferde yazar.
+  //   dilimler = { donemId: { malzemeKey: { miktar, tarih, y, e } } }
+  istekTopluYaz(token, dilimler) {
+    const t = String(token);
+    const temiz = {};
+    for (const [donemId, kayitlar] of Object.entries(dilimler || {})) {
+      if (!kayitlar || typeof kayitlar !== 'object') continue;
+      const d = {};
+      for (const [k, v] of Object.entries(kayitlar)) {
+        if (!v || typeof v !== 'object') continue;
+        const miktar = Number(v.miktar);
+        if (!Number.isFinite(miktar) || miktar <= 0) continue;
+        const kayit = { miktar, tarih: String(v.tarih || '') };
+        if (v.y === true) kayit.y = true;
+        if (v.e !== undefined && v.e !== null && Number.isFinite(Number(v.e))) kayit.e = Number(v.e);
+        d[String(k)] = kayit;
+      }
+      if (Object.keys(d).length) temiz[String(donemId)] = d;
+    }
+    this.istekler.set(t, temiz);
+    return this.yaz(this.dosyaIstek(t), temiz);
+  }
+
+  // ---------- aktarım (Firestore → dosya) ----------
+  // Var olan verinin üzerine yazmadan önce sayıları bildirir.
+  gocDurum() {
+    return {
+      donemler: this.veri.donemler.length,
+      servisler: this.servisler().length,
+      genelLinkler: Object.keys(this.veri.genelLinkler || {}).length,
+      sartnameler: Object.keys(this.sartIndeks()).length,
+      talepler: this.veri.kayitTalepleri.length,
+      istekler: Array.from(this.istekler.values())
+        .reduce((a, t) => a + Object.values(t).reduce((b, d) => b + Object.keys(d).length, 0), 0)
+    };
+  }
+
+  // Bir dönemi (ve malzemelerini) tek adımda yazar; aynı kimlik varsa günceller.
+  gocDonemYaz(donem, malzemeler) {
+    const id = String(donem.id);
+    let d = this.donem(id);
+    if (!d) {
+      d = this.donemEkle(donem.ad, { id, aySure: donem.aySure, createdAt: donem.createdAt });
+    } else {
+      d.ad = String(donem.ad || d.ad);
+      d.aySure = Number(donem.aySure) || 0;
+    }
+    const liste = (malzemeler || []).map(m => ({
+      key: String(m.key),
+      sutKodu: String(m.sutKodu || ''),
+      tasinirKodu: String(m.tasinirKodu || ''),
+      tanim: String(m.tanim || ''),
+      smtKodu: String(m.smtKodu || ''),
+      branslar: Array.isArray(m.branslar) ? m.branslar.map(String) : []
+    }));
+    return this.malzemeYaz(id, liste, donem.branslar || [], donem.file || '')
+      .then(() => ({ donem: d, adet: liste.length }));
+  }
+
+  // Genel linkler + bekleyen başvurular topluca yazılır.
+  gocGenelLinklerYaz(linkler, talepler) {
+    for (const l of linkler || []) {
+      if (!l || !l.kod) continue;
+      this.veri.genelLinkler[String(l.kod)] = {
+        kod: String(l.kod),
+        ad: String(l.ad || ''),
+        birim: String(l.birim || ''),
+        onayGerekli: l.onayGerekli !== false,
+        baslangic: String(l.baslangic || ''),
+        bitis: String(l.bitis || ''),
+        pin: String(l.pin || ''),
+        donemler: Array.isArray(l.donemler) ? l.donemler.map(String) : [],
+        branslar: Array.isArray(l.branslar) ? l.branslar.map(String) : [],
+        aktif: l.aktif !== false,
+        kisiler: l.kisiler && typeof l.kisiler === 'object' ? l.kisiler : {},
+        createdAt: l.createdAt || new Date().toISOString()
+      };
+    }
+    if (Array.isArray(talepler) && talepler.length) {
+      const varolan = new Set(this.veri.kayitTalepleri.map(t => t.id));
+      for (const t of talepler) {
+        const id = String(t.id || ('talep-' + Date.now() + '-' + Math.random().toString(16).slice(2, 8)));
+        if (varolan.has(id)) continue;
+        this.veri.kayitTalepleri.push({ ...t, id, durum: t.durum || 'bekliyor' });
+      }
+      this.yaz('kayit-talepleri.json', this.veri.kayitTalepleri);
+    }
+    this.yaz('genel-linkler.json', this.veri.genelLinkler);
+  }
+
+  gocStokYaz(stok) {
+    this.veri.stok = stok && typeof stok === 'object' ? stok : {};
+    this.yaz('stok.json', this.veri.stok);
+  }
+
+  // Aktarım sonunda servis sayaçlarını tek seferde düzeltir.
+  gocSayaclariYenile() {
+    for (const d of this.veri.donemler) {
+      d.serviceCount = this.servisler().filter(s => (s.listeler || []).includes(d.id)).length;
+      d.materialCount = (this.malzemeAl(d.id).liste || []).length;
+    }
+    this.yaz('donemler.json', this.veri.donemler);
   }
 
   // ---------- günlük (ekleme-only) ----------

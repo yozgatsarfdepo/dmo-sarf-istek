@@ -29,6 +29,7 @@ public/                     → Yayınlanan klasör (Firebase Hosting "public")
   js/fb.js                  → SDK başlatma
   js/data.js                → Firestore veri katmanı (şartnameler dahil)
   js/data-dosya.js          → Dosya (kurum içi) veri katmanı — aynı 53 fonksiyon, /api/* üzerinden
+  js/goc.js                 → Aktarım: Firestore verisini dosya moduna kopyalar (yalnızca düğmeyle yüklenir)
   js/veri-kaynagi.js        → Mod seçici: /api/saglik yanıt verirse dosya, vermezse Firestore
   js/veri-ortak.js          → İki modun paylaştığı saf yardımcılar (Firebase importu yok)
   js/oturum.js              → Yönetici oturumu (Firebase Auth veya yerel şifre)
@@ -605,15 +606,51 @@ Kontrol listesi:
 - **Manuel:** veri klasörünü (`C:\DMO\veri`) olduğu gibi kopyalayın.
   İçinde `donemler/`, `istekler/`, `sartnameler/`, `gunluk/`, `yedek/` ve `ayarlar.json` var.
 
-#### D) Mevcut (internet) verisini kurum içi moda taşımak
+#### D) Mevcut (internet) verisini kurum içi moda taşımak — tek düğme
 
-İki mod **ayrı** veri tutar; dosya modu boş başlar. Taşıma için:
+İki mod **ayrı** veri tutar. Dosya modu boş başlar; mevcut veriyi aktarmak için
+programa gömülü araç vardır. **Excel yüklemek veya şartname klasörü seçmek gerekmez.**
 
-1. Excel dosyalarını **2 · Excel** kartından yeniden yükleyin (dönem adı + ihale süresi aynı).
-2. Servis linklerini **3 · Servisler** kartından yeniden oluşturun; genel linki
-   **4 · Genel Link** kartından oluşturun (eski kişileri **Excel'den toplu yükleme** ile taşıyabilirsiniz).
-3. Şartnameleri tek seferde: **📄 Şartnameler → 📁 Klasör Seç** ile klasörü seçin
-   (alt klasörler dahil, 591 dosya tek işlemde; dosya adından SMT kodu bulunur).
+1. Kurum içi modda panele girin (`http://<sunucu-ip>:8080/`).
+2. Sol menüde **6 · Aktarım** kartı → **📥 Firestore'dan Aktar**.
+3. Firebase yönetici e-postası + şifresini yazın (yalnızca **okuma** için kullanılır,
+   hiçbir yere kaydedilmez).
+4. **Aktarımı Başlat**. İlerleme çubuğu her adımı gösterir.
+
+Aktarılanlar:
+
+| Veri | Nereden | Nereye |
+|---|---|---|
+| Dönemler + malzemeler | `donemler` + `listeler/{id}/parcalar` | `donemler/{id}/malzemeler.json` |
+| Servis linkleri | `donemler/{id}/servisler` | `servisler.json` |
+| Talepler | `publicData/{token}.istekler` | `istekler/{token}.json` |
+| Genel link + kişiler | `genelLinkler` | `genel-linkler.json` |
+| Bekleyen başvurular | `kayitTalepleri` | `kayit-talepleri.json` |
+| Şartnameler | `sartnameler/{kod}/parcalar` (base64) | `sartnameler/*.docx` (**gerçek dosya**) |
+| Stok / İD hafızası | `stokHafiza/ozet` | `stok.json` |
+
+**Aynı kimlikler korunur:** dönem kimliği, servis token'ı ve genel link kodu değişmez —
+yani daha önce servislere gönderdiğiniz linklerin **sonundaki kod aynı kalır**
+(yalnızca başındaki adres `http://<sunucu-ip>:8080` olur).
+
+**Tekrar çalıştırılabilir:** ikinci kez aktarım yaparsanız mükerrer kayıt oluşmaz;
+var olan dönem/servis atlanır, talepler üzerine yazılır.
+
+> **Ölçüldü** (gerçek veri, ev ağı → yerel disk): 3 dönem · **6.616 malzeme** ·
+> 6 servis · 27 talep satırı · 1 genel link (3 kişi) · **591 şartname dosyası (13,3 MB)**
+> → toplam **14,9 MB**, aktarım ~4 dakika. Şartname dosyaları Firestore'daki base64'ten
+> çözülüp gerçek `.docx`/`.pdf` olarak yazıldı (ilk 4 bayt `PK\x03\x04` doğrulandı).
+> Ardından servis portalı açıldı: 3.570 malzeme, İsteklerim **24** — talepler yerinde.
+
+> **İnternet gerekir.** Araç Firebase SDK'sını `www.gstatic.com`'dan indirir.
+> Kurum ağı bunu engelliyorsa aktarımı **evde / internet erişimi olan bir ağda** yapın
+> (sunucuyu o bilgisayarda çalıştırıp aktarın; veri klasörü ortak klasördeyse
+> kurumdaki sunucu aynı veriyi görür). Normal kullanımda bu adrese hiç istek gitmez —
+> SDK yalnızca düğmeye basıldığında yüklenir.
+
+**Elle yapmak isterseniz** (alternatif): Excel'i **2 · Excel** ile yükleyip servis
+linklerini yeniden oluşturabilir, şartname klasörünü **📄 Şartnameler → 📁 Klasör Seç**
+ile tek seferde ekleyebilirsiniz. Ancak eski talepler ve kişi listesi bu yolla taşınmaz.
 
 > Eski veriler silinmez; internet modu (`dmo-sarf-ist.web.app`) çalışmaya devam eder.
 

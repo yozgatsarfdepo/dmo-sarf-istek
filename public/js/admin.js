@@ -92,6 +92,8 @@ function showApp() {
   // Şartname listesi ayrı ekranda: açılışta yalnızca sayaç (önbellekten) yazılır,
   // 591 satırlık liste arka planda kurulmaz.
   sartSayacYaz(sartCacheOku().length);
+  // Aktarım rozeti (kurum içi modda): kaç dönem/servis/şartname var?
+  if (window.__gocRozetYenile) window.__gocRozetYenile();
 }
 
 function loginErrorText(err) {
@@ -2036,6 +2038,160 @@ if (dosyaModu) {
       'yer sınırı disk kapasitesidir. Yedek için bu klasörü kopyalayın.';
   }
 })();
+
+/* ---------------- Aktarım: Firestore → bu sunucu ---------------- */
+// Kart yalnızca kurum içi modda görünür; Firebase SDK'sı düğmeye basılınca yüklenir.
+if (dosyaModu) {
+  const kart = $('gocKart');
+  const rozet = $('gocRozet');
+  if (kart) kart.classList.remove('hidden');
+
+  // Yerelde ne olduğunu rozet olarak göster (kaç dönem / servis var).
+  const ozetYaz = (h) => {
+    if (!rozet || !h) return;
+    const parca = [];
+    if (h.donemler) parca.push(h.donemler + ' dönem');
+    if (h.servisler) parca.push(h.servisler + ' servis');
+    if (h.sartnameler) parca.push(h.sartnameler + ' şartname');
+    rozet.textContent = parca.length ? parca.join(' · ') : 'boş';
+    rozet.title = 'Bu sunucuda bulunan veri';
+  };
+  // Rozet giriş yapıldıktan sonra doldurulur (önce /api/durum 401 döner).
+  window.__gocOzetYaz = ozetYaz;
+  window.__gocRozetYenile = async () => {
+    try {
+      const m = await import('./goc.js');
+      ozetYaz((await m.hedefDurum()).hedef);
+    } catch (e) { /* rozet yalnızca bilgi amaçlı */ }
+  };
+
+  const btn = $('gocAcBtn');
+  if (btn) {
+    btn.onclick = () => {
+      if (window.__gocRozetYenile) window.__gocRozetYenile();
+      gocPenceresi(ozetYaz);
+    };
+  }
+}
+
+function gocPenceresi(ozetYaz) {
+  const root = $('modalRoot');
+  root.innerHTML = `<div class="modal-backdrop">
+    <div class="modal" style="max-width:560px;">
+      <h3>📥 Firestore'dan Aktar</h3>
+      <p class="hint" style="margin:0 0 10px;">
+        İnternet modundaki tüm veriler bu sunucuya kopyalanır: dönemler, malzemeler,
+        servis linkleri, talepler, kişiler ve <b>şartname dosyaları</b>.<br>
+        Aynı dönem/servis tekrar aktarılırsa <b>üzerine yazılır</b>; mevcut linkleriniz bozulmaz.
+      </p>
+
+      <label class="mini" for="gocEposta">Firebase yönetici e-postası</label>
+      <input type="email" id="gocEposta" autocomplete="username" style="width:100%;"
+             placeholder="ornek@kurum.com">
+
+      <label class="mini" for="gocSifre" style="margin-top:8px;">Firebase şifresi</label>
+      <input type="password" id="gocSifre" autocomplete="current-password" style="width:100%;">
+
+      <label class="sart-check" style="margin-top:10px;" title="Şartname dosyaları en uzun süren adımdır">
+        <input type="checkbox" id="gocSart" checked>
+        Şartname dosyalarını da aktar (önerilir)
+      </label>
+
+      <p class="hint" id="gocUyari" style="color:#b45309; margin:8px 0 0;"></p>
+      <div id="gocIlerleme" class="hidden" style="margin-top:10px;">
+        <div style="height:10px; background:#e5e7eb; border-radius:6px; overflow:hidden;">
+          <div id="gocCubuk" style="height:100%; width:0%; background:#ea580c; transition:width .2s;"></div>
+        </div>
+        <div class="hint" id="gocMesaj" style="margin-top:6px; font-size:12px;">Hazır</div>
+      </div>
+      <div id="gocSonuc" class="hidden" style="margin-top:10px;"></div>
+
+      <div class="row" style="justify-content:flex-end; margin-top:12px;">
+        <button class="btn btn-gray" id="gocKapat">Kapat</button>
+        <button class="btn btn-orange" id="gocBaslat">Aktarımı Başlat</button>
+      </div>
+    </div>
+  </div>`;
+
+  const kapat = () => { root.innerHTML = ''; };
+  const backdrop = root.querySelector('.modal-backdrop');
+  backdrop.addEventListener('click', e => { if (e.target === backdrop) kapat(); });
+  $('gocKapat').onclick = kapat;
+
+  let iptal = false;
+  $('gocBaslat').onclick = async () => {
+    const eposta = $('gocEposta').value.trim();
+    const sifre = $('gocSifre').value;
+    const uyari = $('gocUyari');
+    uyari.textContent = '';
+    if (!eposta) { uyari.textContent = 'E-posta girin.'; return; }
+    if (!sifre) { uyari.textContent = 'Firebase şifresini girin.'; return; }
+
+    const btn = $('gocBaslat');
+    btn.textContent = 'Vazgeç';
+    const basladi = btn.dataset.calisiyor === '1';
+    if (!basladi) {
+      btn.dataset.calisiyor = '1';
+      $('gocIlerleme').classList.remove('hidden');
+      iptal = false;
+      let modul;
+      try {
+        modul = await import('./goc.js');
+      } catch (e) {
+        uyari.textContent = 'Aktarım modülü yüklenemedi: ' + ((e && e.message) || e);
+        btn.textContent = 'Aktarımı Başlat';
+        btn.dataset.calisiyor = '';
+        return;
+      }
+      const cubuk = $('gocCubuk');
+      const mesaj = $('gocMesaj');
+      try {
+        const sonuc = await modul.firestoreAktar({
+          eposta, sifre,
+          yapilandirma: firebaseConfig,
+          sartnamelerDahil: $('gocSart').checked,
+          iptalMi: () => iptal,
+          ilerleme: ({ oran, mesaj: m }) => {
+            cubuk.style.width = Math.round((oran || 0) * 100) + '%';
+            mesaj.textContent = m || '';
+          }
+        });
+        const s = $('gocSonuc');
+        s.classList.remove('hidden');
+        s.innerHTML = `<div class="sart-ok" style="padding:10px; border-radius:8px;">
+          <b>✅ Aktarım tamamlandı</b>
+          <div style="margin-top:6px; font-size:13px;">
+            ${sonuc.donemler} dönem · ${sonuc.malzemeler} malzeme · ${sonuc.servisler} servis<br>
+            ${sonuc.istekler} talep satırı · ${sonuc.genelLinkler} genel link (${sonuc.kisiler} kişi)<br>
+            ${sonuc.sartnameler} şartname dosyası${sonuc.sartnameAtlana ? ' · ' + sonuc.sartnameAtlana + ' atlandı' : ''}
+            ${sonuc.talepler ? '<br>' + sonuc.talepler + ' bekleyen başvuru aktarıldı' : ''}
+          </div>
+          ${(sonuc.uyarilar || []).length
+            ? `<details style="margin-top:8px;"><summary style="cursor:pointer;">${sonuc.uyarilar.length} uyarı</summary>
+                 <div class="hint" style="white-space:pre-line; margin-top:6px; font-size:11px;">${esc(sonuc.uyarilar.slice(0, 30).join('\\n'))}</div>
+               </details>`
+            : ''}
+        </div>`;
+        mesaj.textContent = 'Tamamlandı.';
+        cubuk.style.width = '100%';
+        ozetYaz(sonuc.hedef);
+        await loadDonemler();
+        if (STATE.activeDonemId) { try { await openDonem(STATE.activeDonemId); } catch (e) { /* yoksay */ } }
+        toast('Aktarım tamamlandı');
+      } catch (e) {
+        uyari.textContent = (e && e.message) || 'Aktarım başarısız.';
+        mesaj.textContent = 'Durduruldu.';
+      } finally {
+        btn.textContent = 'Aktarımı Başlat';
+        btn.dataset.calisiyor = '';
+      }
+      return;
+    }
+    // İkinci basış = vazgeç
+    iptal = true;
+    btn.textContent = 'Durduruluyor…';
+  };
+}
 
 // Linklerin hangi adresi gösterdiğini panelde görünür kıl (web.app / firebaseapp.com / kendi alan adı).
 (function linkTabanYaz() {
