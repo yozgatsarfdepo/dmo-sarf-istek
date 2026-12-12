@@ -16,3 +16,6 @@ Thumbs.db
 
 # Yerel ayar (gerçek anahtarları commit etmeyin)
 public/js/firebase-config.local.js
+
+# Gecici test dosyalari
+.tmp-*
