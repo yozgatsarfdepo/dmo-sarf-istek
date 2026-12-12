@@ -1,0 +1,32 @@
+# ============================================================
+#  DMO Sarf İstek — kurum içi sunucu ayarları
+# ============================================================
+# Yalnızca SUNUCU olarak çalışacak bilgisayarda düzenlenir.
+# Değişiklikten sonra sunucuyu kapatıp yeniden başlatın (baslat.cmd).
+#
+# Kural: '#' ile başlayan satır yorumdur. Değer yazarken tırnak KULLANMAYIN.
+# Öncelik: komut satırı > ortam değişkeni > bu dosya > varsayılan
+# ============================================================
+
+# ------------------------------------------------------------
+#  VERİ KLASÖRÜ
+# ------------------------------------------------------------
+# Hiçbir şey yazılmazsa: program klasörü içindeki "veri" klasörü kullanılır.
+# (Tek bilgisayarda denemek için en kolay yol — olduğu gibi bırakın.)
+#
+# KURUM ORTAK KLASÖRÜ için: aşağıdaki satırın başındaki '#' işaretini silin.
+#VERI_KLASORU=\\10.166.0.33\tıbbi_sarf_depo\dmo-veri
+#
+# Sürücü harfi bağladıysanız (net use V: \\10.166.0.33\tıbbi_sarf_depo)
+# uzun ağ yolu yerine bunu kullanabilirsiniz:
+#VERI_KLASORU=V:\dmo-veri
+#
+# Yerel bir klasörde tutmak için:
+#VERI_KLASORU=C:\DMO\veri
+
+# ------------------------------------------------------------
+#  PORT
+# ------------------------------------------------------------
+# Başka bir program 8080'i kullanıyorsa değiştirin.
+# Bağlantı adresleri buna göre üretilir: http://<sunucu-ip>:<PORT>/
+PORT=8080

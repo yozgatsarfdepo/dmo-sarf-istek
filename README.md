@@ -44,6 +44,10 @@ firebase.json               → Hosting yönlendirmeleri + başlıklar + kural d
 .firebaserc                 → Varsayılan proje (dmo-sarf-ist)
 veri-sunucu.js              → Kurum içi sunucu: statik yayın + /api/* + canlı olaylar (bağımlılık yok)
 veri-depo.js                → Dosya tabanlı veri deposu (atomik yazma, kilit, yedek ZIP)
+dmo-ayarlar.txt             → Sunucu ayarları: veri klasörü + port
+baslat.cmd                  → Sunucuyu başlatır (çift tıkla)
+kur-otomatik-baslat.cmd     → Bilgisayar açılınca otomatik başlatma kurar (yönetici gerekmez)
+kaldir-otomatik-baslat.cmd  → Otomatik başlatmayı kaldırır
 .github/workflows/firebase-hosting.yml → push'ta otomatik yayın (isteğe bağlı)
 netlify.toml                → (eski) Netlify yapılandırması, arşiv
 legacy-apps-script/         → Eski Google Apps Script sürümü (arşiv)
@@ -497,52 +501,102 @@ js/veri-kaynagi.js  →  /api/saglik var mı?
 
 #### A) Kurulum (sunucu bilgisayarda, 1 kez)
 
-1. Depoyu sunucu bilgisayara kopyalayın, ör. `C:\DMO\`. **Node.js** kurulu olmalı.
-2. Sunucuyu başlatın:
+1. Depoyu sunucu bilgisayara kopyalayın, ör. `C:\DMO\`. **Node.js** kurulu olmalı
+   (<https://nodejs.org> → LTS).
+2. **`dmo-ayarlar.txt`** dosyasını açın ve veri klasörünü belirtin.
+   Hiçbir şey değiştirmezseniz program klasöründeki `veri` kullanılır.
+   Ortak klasör için **tek satırın başındaki `#` işaretini silin**:
 
-   ```powershell
-   cd C:\DMO
-   npm run veri                          # veri: C:\DMO\veri, port 8080
-   node veri-sunucu.js 8080 "D:\DMO-veri"    # veri klasörü başka diskte
-   node veri-sunucu.js 8080 "\\SUNUCU\Paylasim\DMO-veri"   # ağ paylaşımı
+   ```ini
+   #VERI_KLASORU=\\10.166.0.33\tıbbi_sarf_depo\dmo-veri
+   ↓
+   VERI_KLASORU=\\10.166.0.33\tıbbi_sarf_depo\dmo-veri
    ```
 
-3. Ekranda yazan adreslerden birini diğer bilgisayarlar tarayıcıya yazar:
+3. **`baslat.cmd`** dosyasına çift tıklayın. Ekranda adresler yazar:
 
    ```
+   DMO Sarf İstek — kurum içi VERİ sunucusu hazır
+   ------------------------------------------------------
    Bu bilgisayar : http://localhost:8080/
-   Ağdaki adres  : http://192.168.1.50:8080/   (Ethernet)
-   Ağdaki adres  : http://10.0.0.14:8080/      (Wi-Fi)
-   Veri klasörü  : C:\DMO\veri
+   Ağdaki adres  : http://10.166.0.45:8080/   (Ethernet)
+   Ağdaki adres  : http://10.166.0.46:8080/   (Wi-Fi)
+   ------------------------------------------------------
+   Veri klasörü  : \\10.166.0.33\tıbbi_sarf_depo\dmo-veri
    İlk şifre     : admin   (girişten sonra değiştirin!)
    ```
 
-4. İlk giriş: şifre **`admin`**. Panelden **Şifre Değiştir** ile değiştirin
+4. İlk giriş: şifre **`admin`**. Panelde üst çubuktaki **🔑 Şifre** düğmesinden değiştirin
    (veya sunucu kapalıyken: `npm run sifre "YeniSifre123"`).
 5. Windows güvenlik duvarı sorarsa **özel ağlarda izin ver** deyin. Sorulmadıysa:
    *Güvenlik Duvarı → Gelen Kuralları → Yeni Kural → Bağlantı Noktası → TCP → 8080 → İzin ver*.
 
+**Pencereyi kapatmayın** — servisler o pencereden yayınlanır. Pencere kapanınca sunucu durur.
+
 | Adres | Sonuç |
 |---|---|
-| `http://192.168.1.50:8080/` | Admin paneli |
-| `http://192.168.1.50:8080/service?token=…` | Servis portalı |
-| `http://192.168.1.50:8080/genel?kod=…` | Personel girişi |
-| `http://192.168.1.50:8080/s/<token>` | Kısa link biçimi |
+| `http://10.166.0.45:8080/` | Admin paneli |
+| `http://10.166.0.45:8080/service?token=…` | Servis portalı |
+| `http://10.166.0.45:8080/genel?kod=…` | Personel girişi |
+| `http://10.166.0.45:8080/s/<token>` | Kısa link biçimi |
 
 Paneldeki 📋 düğmeleri **otomatik olarak sunucunun ağ adresini** kullanır. Panel
-`localhost` ile açılmış olsa bile linkler `http://192.168.1.50:8080/...` biçiminde üretilir
+`localhost` ile açılmış olsa bile linkler `http://10.166.0.45:8080/...` biçiminde üretilir
 (fare imleciyle üstüne gelince diğer ağ adreslerini de gösterir).
+
+**Komut satırından başlatmak isterseniz** (`baslat.cmd` ile aynı işi yapar):
+
+```powershell
+cd C:\DMO
+npm run veri                                  # dmo-ayarlar.txt'deki klasör + port
+node veri-sunucu.js 8080 "D:\DMO-veri"        # klasörü elle seç
+node veri-sunucu.js 8080 "V:\dmo-veri"        # sürücü harfi bağlanmış paylaşım
+```
 
 #### B) Veri klasörünü nereye koyalım?
 
-| Yer | Ne zaman | Not |
+| Yer | Ne zaman | Ölçülen hız |
 |---|---|---|
-| Sunucu bilgisayarın yerel diski (`C:\DMO\veri`) | **Önerilen** | En hızlı; yedek için klasörü kopyalayın |
-| Ağ paylaşımı (`\\SUNUCU\Paylasim\DMO-veri`) | Sunucu programı başka bilgisayarda çalışacaksa | Klasörde tek `.kilit` dosyası tutulur (aynı anda 2 sunucu açılamaz) |
+| **Ortak klasör** (`\\10.166.0.33\tıbbi_sarf_depo\dmo-veri`) | Birden çok bilgisayar kullanacaksa, sunucu bilgisayar değişebilecekse | 160 talep yazma/sn |
+| Sunucu bilgisayarın yerel diski (`C:\DMO\veri`) | Tek bilgisayar kullanacaksa | 1.190 talep yazma/sn |
 
 > **Önemli:** Veri klasörünü **doğrudan ortak klasörden tarayıcıya açamazsınız** —
 > tarayıcılar paylaşılan klasöre yazamaz. Yazma işini mutlaka `veri-sunucu.js` yapar.
 > Bu yüzden küçük bir sunucu programı vardır (bağımlılık yok, `npm install` gerekmez).
+
+**Ortak klasör kurulumu (bir kez, sunucu bilgisayarda):**
+
+```powershell
+:: klasörü oluştur (paylaşımda yazma izniniz olmalı)
+mkdir \\10.166.0.33\tıbbi_sarf_depo\dmo-veri
+```
+
+Paylaşım kullanıcı adı/şifre istiyorsa bir kez bağlayın (oturum açılışında yeniden
+bağlanması için `/persistent:yes`):
+
+```powershell
+net use V: \\10.166.0.33\tıbbi_sarf_depo /user:KURUM\kullanici /persistent:yes
+```
+
+Sonra `dmo-ayarlar.txt` içine `VERI_KLASORU=V:\dmo-veri` yazın.
+
+**Ağ paylaşımı ulaşılamazsa sunucu açılmaz** — boş bir yerel klasörle açılıp
+"veriler kayboldu" görüntüsü vermemek için bilerek böyle yapıldı. Ekranda ne yapılacağı yazar:
+
+```
+BAŞLATILAMADI: veri klasörüne ulaşılamıyor.
+Klasör : \\10.166.0.33\tıbbi_sarf_depo\dmo-veri
+Sebep  : ENOENT: no such file or directory, mkdir '...'
+Kontrol listesi:
+ 1) Ağ paylaşımı erişilebilir mi?  (Gezgin'de açmayı deneyin)
+ 2) Bu bilgisayar kurum ağında mı?
+ 3) Paylaşım için kullanıcı adı/şifre gerekiyor mu?
+ 4) Yolu değiştirmek için dmo-ayarlar.txt → VERI_KLASORU
+```
+
+> Ölçüm: klasör adındaki **Türkçe karakter** (`tıbbi_sarf_depo`) sorun çıkarmıyor —
+> `ı` içeren ağ yolunda depo sorunsuz çalıştı (96 yazma/sn). Yine de sorun yaşarsanız
+> sürücü harfi (`V:\`) yöntemini kullanın.
 
 #### C) Yedekleme
 
@@ -574,26 +628,47 @@ Paneldeki 📋 düğmeleri **otomatik olarak sunucunun ağ adresini** kullanır.
 Ölçülen sonuç: admin paneli açılışında **16 istek**, hepsi `http://<sunucu>:8080/...`;
 **harici istek: 0**.
 
-#### F) Otomatik başlatma (isteğe bağlı)
+#### F) Otomatik başlatma
 
-`Win+R` → `shell:startup` klasörüne kısayol koyun, hedef:
+Bilgisayar her açıldığında sunucunun kendiliğinden başlaması için:
 
+**Yöntem 1 — yönetici hakkı gerekmez (önerilen)**
+
+`kur-otomatik-baslat.cmd` dosyasına çift tıklayın. Bu kullanıcı oturum açtığında
+`baslat.cmd` otomatik çalışır. Kaldırmak için: `kaldir-otomatik-baslat.cmd`.
+
+> Ölçüldü: kısayol `…\Startup\DMO Sarf Istek.lnk` → hedef `baslat.cmd`,
+> çalışma klasörü program klasörü. Yönetici hakkı istemiyor, kurulum ve kaldırma temiz.
+
+**Yöntem 2 — oturum açılmadan, bilgisayar açılır açılmaz (yönetici gerekir)**
+
+Sunucu bilgisayar kimse oturum açmadan da çalışsın istiyorsanız, komut istemini
+**yönetici olarak** açıp:
+
+```powershell
+schtasks /create /tn "DMO Sarf Istek Veri Sunucusu" ^
+  /tr "\"C:\DMO\baslat.cmd\"" /sc onstart /delay 0000:45 /rl highest /f
 ```
-cmd /c "cd /d C:\DMO && node veri-sunucu.js 8080"
-```
+
+> Not: `/sc onlogon` (oturum açılışında) yönetici hakkı olmadan **erişim engellendi**
+> hatası verir — bu yüzden yönetici gerektirmeyen Yöntem 1 varsayılan yapıldı.
 
 Sunucu bilgisayar uykuya geçmesin: *Güç ve uyku ayarları → Uyku: Hiçbir zaman*.
+Dizüstü ise kapak kapatıldığında uyumasın: *Güç seçenekleri → Kapak kapatıldığında: Hiçbir şey yapma*.
 
 #### G) Ölçülen eşzamanlılık ve hız (dosya modu)
 
-| Ölçüm | Sonuç |
-|---|---|
-| 3.570 malzeme yazma | **52 ms** |
-| 3.570 malzeme okuma | **36 ms** |
-| 20 paralel talep yazımı | **119 ms · 20/20 korundu** |
-| Tek hücre yazımı | ~3 ms (**~300 yazma/sn**) |
-| Sayfa açılışı (dönem listesi) | **< 100 ms** |
-| Yedek ZIP (şartnameler dahil) | < 1 sn |
+| Ölçüm | Yerel disk | Ortak klasör (SMB) |
+|---|---|---|
+| 3.570 malzeme yazma | 7 ms | **54 ms** |
+| 3.570 malzeme okuma | 36 ms | **36 ms** |
+| Tek hücre talep yazımı | 0,84 ms | **6,3 ms** |
+| Yazma hızı | ~1.190/sn | **~160/sn** |
+| 20 paralel talep yazımı | 16 ms · 20/20 | **116 ms · 20/20** |
+| Yedek ZIP | 12 ms | **27 ms** |
+
+> Ortak klasör ~7 kat yavaş ama **160 yazma/sn** 10–50 servis bilgisayarı için fazlasıyla
+> yeterli (bir kullanıcının en yoğun işi saniyede 1–2 yazma). 20 paralel yazımda kayıp yok.
 
 > **Eski hatanın düzeltmesi:** Firestore sürümünde tüm `istekler` haritası yeniden
 > yazılıyordu; iki bilgisayar aynı anda yazınca biri diğerini **eziyordu**. Artık hem

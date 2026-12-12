@@ -23,14 +23,85 @@ const crypto = require('crypto');
 const { Depo } = require('./veri-depo.js');
 
 const SIFRE_MODU = process.argv[2] === '--sifre';
-const PORT = SIFRE_MODU ? 0 : Number(process.argv[2] || process.env.PORT || 8080);
+
+// ---------- ayar dosyası (dmo-ayarlar.txt) ----------
+// Sunucu bilgisayarda ayarları her seferinde komut yazmadan değiştirmek için
+// program klasöründeki dmo-ayarlar.txt okunur. Öncelik sırası:
+//   komut satırı > ortam değişkeni > dmo-ayarlar.txt > varsayılan
+// Böylece başlat.cmd çift tıklanınca doğru klasör ve port kullanılır.
+function ayarOku() {
+  const out = {};
+  let metin = '';
+  try {
+    metin = fs.readFileSync(path.join(__dirname, 'dmo-ayarlar.txt'), 'utf8').replace(/^\uFEFF/, '');
+  } catch (e) { return out; }
+  for (const satir of metin.split(/\r?\n/)) {
+    const s = satir.trim();
+    if (!s || s.startsWith('#') || s.startsWith(';')) continue;
+    const i = s.indexOf('=');
+    if (i < 0) continue;
+    out[s.slice(0, i).trim().toUpperCase()] = s.slice(i + 1).trim();
+  }
+  return out;
+}
+const AYAR = ayarOku();
+
+const PORT = SIFRE_MODU
+  ? 0
+  : Number(process.argv[2] || process.env.PORT || AYAR.PORT || 8080);
 // --sifre modunda 3. argüman şifredir; veri klasörü 4. sıraya kayar.
 const VERI_KOK = SIFRE_MODU
-  ? (process.argv[4] || process.env.DMO_VERI || path.join(__dirname, 'veri'))
-  : (process.argv[3] || process.env.DMO_VERI || path.join(__dirname, 'veri'));
+  ? (process.argv[4] || process.env.DMO_VERI || AYAR.VERI_KLASORU || path.join(__dirname, 'veri'))
+  : (process.argv[3] || process.env.DMO_VERI || AYAR.VERI_KLASORU || path.join(__dirname, 'veri'));
 const KOK = path.join(__dirname, 'public');
 const OTURUM_ADI = 'dmo_oturum';
 const OTURUM_SURE_MS = 8 * 60 * 60 * 1000;   // 8 saat
+
+// Bloklayan bekleme (açılışta ağ paylaşımı henüz hazır olmayabilir).
+function bekle(ms) {
+  try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch (e) { /* yoksay */ }
+}
+
+// Veri klasörünü hazırlar. Ağ paylaşımı (\\SUNUCU\...) yolu açılışta geç
+// hazır olabileceği için birkaç kez denenir. Ulaşılamıyorsa sunucu BOŞ bir
+// yerel klasörle açılmaz — yanlışlıkla "veriler kayboldu" görüntüsü vermemek
+// için açık bir hatayla durur.
+function veriKlasoruHazirla(kok) {
+  const agYolu = /^\\\\/.test(kok);   // UNC: \\SUNUCU\Paylasim\...
+  const deneme = agYolu ? 3 : 1;
+  let sonHata = null;
+  for (let i = 0; i < deneme; i++) {
+    try {
+      fs.mkdirSync(kok, { recursive: true });
+      if (i > 0) console.log('  Veri klasörüne ulaşıldı: ' + kok);
+      return { ok: true };
+    } catch (e) {
+      sonHata = e;
+      if (i < deneme - 1) {
+        console.log('  Veri klasörüne ulaşılamadı, tekrar deneniyor (' + (i + 1) + '/' + (deneme - 1) + '): ' + kok);
+        bekle(3000);
+      }
+    }
+  }
+  return { ok: false, hata: sonHata };
+}
+
+const hazir = veriKlasoruHazirla(VERI_KOK);
+if (!hazir.ok) {
+  console.error(
+    '\n  BAŞLATILAMADI: veri klasörüne ulaşılamıyor.\n' +
+    '  Klasör : ' + VERI_KOK + '\n' +
+    '  Sebep  : ' + (hazir.hata && hazir.hata.message ? hazir.hata.message : 'bilinmiyor') + '\n\n' +
+    '  Kontrol listesi:\n' +
+    '   1) Ağ paylaşımı erişilebilir mi?  (Gezgin\'de açmayı deneyin)\n' +
+    '   2) Bu bilgisayar kurum ağında mı?\n' +
+    '   3) Paylaşım için kullanıcı adı/şifre gerekiyor mu?\n' +
+    '      → net use V: \\\\SUNUCU\\Paylasim /user:ALAN\\kullanici\n' +
+    '   4) Yolu değiştirmek için dmo-ayarlar.txt içindeki VERI_KLASORU satırını düzenleyin.\n\n' +
+    '  Yerel disk kullanmak için: VERI_KLASORU=C:\\DMO\\veri\n'
+  );
+  process.exit(1);
+}
 
 const depo = new Depo(VERI_KOK);
 
@@ -797,7 +868,21 @@ function yerelAdresler() {
 try {
   depo.ac();
 } catch (e) {
-  console.error('\n  BAŞLATILAMADI\n  ' + e.message + '\n');
+  const mesaj = String((e && e.message) || e);
+  // Klasör başka bir sunucu tarafından kullanılıyorsa: çoğu zaman kullanıcı
+  // programı iki kez başlatmıştır. Korkutucu değil, ne yapacağını söyle.
+  if (/başka bir sunucu tarafından kullanılıyor/i.test(mesaj)) {
+    const adresler = yerelAdresler().slice(0, 4).map(a => 'http://' + a.ip + ':' + PORT + '/');
+    console.error(
+      '\n  SUNUCU ZATEN ÇALIŞIYOR\n\n' + mesaj + '\n\n' +
+      '  Yapılacak bir şey yok: program zaten açık.\n' +
+      '  Tarayıcıdan kullanmaya devam edebilirsiniz:\n' +
+      ['    http://localhost:' + PORT + '/', ...adresler.map(a => '    ' + a)].join('\n') + '\n\n' +
+      '  Gerçekten yeniden başlatmak istiyorsanız önce açık sunucu penceresini kapatın.\n'
+    );
+    process.exit(1);
+  }
+  console.error('\n  BAŞLATILAMADI\n  ' + mesaj + '\n');
   process.exit(1);
 }
 
@@ -822,7 +907,12 @@ sunucu.listen(PORT, '0.0.0.0', () => {
 });
 
 sunucu.on('error', e => {
-  if (e.code === 'EADDRINUSE') console.error(`\n  HATA: ${PORT} portu kullanımda. Başka port: node veri-sunucu.js 8081\n`);
+  if (e.code === 'EADDRINUSE') console.error(
+    `\n  BAŞLATILAMADI: ${PORT} portu başka bir program tarafından kullanılıyor.\n\n` +
+    `  Çözüm 1: dmo-ayarlar.txt içindeki PORT değerini değiştirin (ör. PORT=8081)\n` +
+    `  Çözüm 2: komut satırından başlatın → node veri-sunucu.js 8081\n\n` +
+    `  Hangi programın kullandığını görmek için:\n` +
+    `    netstat -ano | findstr :${PORT}\n`);
   else console.error('\n  Sunucu hatası:', e.message, '\n');
   process.exit(1);
 });
