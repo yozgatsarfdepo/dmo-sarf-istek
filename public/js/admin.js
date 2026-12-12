@@ -2,16 +2,19 @@
 // YÖNETİCİ PANELİ
 // ============================================================
 import {
-  signInWithEmailAndPassword, signOut, onAuthStateChanged, sendPasswordResetEmail
-} from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js';
-import { auth, configured } from './fb.js';
+  configured, dosyaModu, oturumIzle, girisYap, cikisYap, sifreSifirla, sifreDegistir, modEtiketi
+} from './oturum.js';
 import { firebaseConfig } from './firebase-config.js';
 import * as cfgMod from './firebase-config.js';
-import * as api from './data.js';
+import api, { servisLinkTaban, SUNUCU_ADRESLERI } from './veri-kaynagi.js';
 import { $, toast, esc, fmt, fmtTs, sartKodunuBul, dosyaYolu, downloadObjectUrl, kodHucre, kodTitle, aramaNormal } from './util.js';
 import { sayfaliYazdir } from './print.js';
 
-const PORTAL_BASE_URL = String((cfgMod && cfgMod.PORTAL_BASE_URL) || '');
+// Kurum içi modda bağlantılar sunucunun ağ adresini gösterir; internet
+// modunda yayındaki adres (firebase-config.js) kullanılır.
+const PORTAL_BASE_URL = dosyaModu
+  ? servisLinkTaban()
+  : String((cfgMod && cfgMod.PORTAL_BASE_URL) || '');
 
 // Excel kütüphanesi yalnızca gerektiğinde yüklenir; ilk açılış 861 KB beklemez.
 const XLSX_KAYNAKLAR = [
@@ -130,38 +133,53 @@ async function adminDogrula(deneme = 4) {
 if (!configured) {
   showOnly('setupPanel');
 } else {
-  onAuthStateChanged(auth, async user => {
+  // Kurum içi modda e-posta sorulmaz; şifre yerel sunucuda saklanır.
+  if (dosyaModu) {
+    const h = $('loginModHint');
+    if (h) h.textContent = 'Kurum içi mod: yönetici şifresiyle giriş yapın. (mod: ' + modEtiketi() + ')';
+    const w = $('loginEmailWrap');
+    if (w) w.classList.add('hidden');
+    const a = $('loginModAlt');
+    if (a) a.innerHTML = 'Şifre sunucu bilgisayarda saklanır. Unuttuysanız o bilgisayarda <b>npm run sifre</b> komutuyla yenileyin.';
+  }
+
+  oturumIzle(async user => {
     if (!user) {
       STATE.user = null;
       showLogin('');
       return;
     }
     const sonuc = await adminDogrula();
-    // Doğrulama sürerken çıkış yapılmış/başka hesaba geçilmiş olabilir.
-    if (!auth.currentUser || auth.currentUser.uid !== user.uid) return;
     if (sonuc.ok) {
       STATE.user = user;
       showApp();
       return;
     }
     STATE.user = null;
-    try { await signOut(auth); } catch (_) { /* yoksay */ }
-    showLogin('Bu hesap yönetici yetkisine sahip değil. firestore.rules dosyasındaki e-posta listesine ekleyin.');
+    try { await cikisYap(); } catch (_) { /* yoksay */ }
+    showLogin(dosyaModu
+      ? 'Yönetici oturumu doğrulanamadı. Sayfayı yenileyip tekrar giriş yapın.'
+      : 'Bu hesap yönetici yetkisine sahip değil. firestore.rules dosyasındaki e-posta listesine ekleyin.');
   });
 
   $('loginForm').addEventListener('submit', async e => {
     e.preventDefault();
     const email = $('loginEmail').value.trim();
     const pass = $('loginPass').value;
-    if (!email || !pass) { $('loginError').textContent = 'E-posta ve şifre girin.'; return; }
+    // Kurum içi modda e-posta yok; yalnızca şifre denetlenir.
+    if (!dosyaModu && !email) { $('loginError').textContent = 'E-posta ve şifre girin.'; return; }
+    if (!pass) { $('loginError').textContent = 'Şifre girin.'; return; }
 
     $('loginBtn').disabled = true;
     $('loginError').style.color = '#b91c1c';
     $('loginError').textContent = '';
     try {
-      await signInWithEmailAndPassword(auth, email, pass);
+      const k = await girisYap(email, pass);
+      if (k && k.ilkSifre) {
+        toast('Varsayılan şifre kullanılıyor. Güvenlik için "Şifre Değiştir" ile değiştirin.');
+      }
     } catch (err) {
-      $('loginError').textContent = loginErrorText(err);
+      $('loginError').textContent = (err && err.code) ? loginErrorText(err) : ((err && err.message) || 'Giriş yapılamadı.');
     } finally {
       $('loginBtn').disabled = false;
     }
@@ -169,9 +187,14 @@ if (!configured) {
 
   $('forgotBtn').onclick = async () => {
     const email = $('loginEmail').value.trim();
+    if (dosyaModu) {
+      $('loginError').style.color = '#b45309';
+      $('loginError').textContent = 'Kurum içi modda şifre, sunucu bilgisayarda "npm run sifre" komutuyla belirlenir.';
+      return;
+    }
     if (!email) { $('loginError').textContent = 'Önce e-posta adresinizi yazın.'; return; }
     try {
-      await sendPasswordResetEmail(auth, email);
+      await sifreSifirla(email);
       $('loginError').style.color = '#15803d';
       $('loginError').textContent = 'Şifre sıfırlama bağlantısı e-posta adresinize gönderildi.';
     } catch (err) {
@@ -180,7 +203,7 @@ if (!configured) {
     }
   };
 
-  $('logoutBtn').onclick = () => signOut(auth);
+  $('logoutBtn').onclick = () => cikisYap();
 }
 
 /* ---------------- Dönemler ---------------- */
@@ -1950,13 +1973,86 @@ $('clearColFiltersBtn').onclick = () => {
 
 initGorunum();
 
+// ---------- yönetici şifresi (yalnızca kurum içi mod) ----------
+if (dosyaModu) {
+  const btn = $('sifreBtn');
+  if (btn) {
+    btn.classList.remove('hidden');
+    btn.onclick = () => {
+      const root = $('modalRoot');
+      root.innerHTML = `<div class="modal-backdrop">
+        <div class="modal" style="max-width:440px;">
+          <h3>🔑 Yönetici Şifresi</h3>
+          <p class="hint" style="margin:0 0 10px;">Şifre sunucu bilgisayarda saklanır. En az 6 karakter olmalı.</p>
+          <label class="mini" for="sifEski">Mevcut şifre</label>
+          <input type="password" id="sifEski" autocomplete="current-password" style="width:100%;">
+          <label class="mini" for="sifYeni" style="margin-top:8px;">Yeni şifre</label>
+          <input type="password" id="sifYeni" autocomplete="new-password" style="width:100%;">
+          <label class="mini" for="sifYeni2" style="margin-top:8px;">Yeni şifre (tekrar)</label>
+          <input type="password" id="sifYeni2" autocomplete="new-password" style="width:100%;">
+          <p class="hint" id="sifHata" style="color:#b91c1c; margin:8px 0 0;"></p>
+          <div class="row" style="justify-content:flex-end; margin-top:12px;">
+            <button class="btn btn-gray" id="sifIptal">Vazgeç</button>
+            <button class="btn" id="sifKaydet">Kaydet</button>
+          </div>
+        </div>
+      </div>`;
+      const kapat = () => { root.innerHTML = ''; };
+      root.querySelector('.modal-backdrop').addEventListener('click', e => {
+        if (e.target === root.querySelector('.modal-backdrop')) kapat();
+      });
+      $('sifIptal').onclick = kapat;
+      $('sifKaydet').onclick = async () => {
+        const eski = $('sifEski').value;
+        const yeni = $('sifYeni').value;
+        const yeni2 = $('sifYeni2').value;
+        const hata = $('sifHata');
+        hata.textContent = '';
+        if (yeni.length < 6) { hata.textContent = 'Yeni şifre en az 6 karakter olmalı.'; return; }
+        if (yeni !== yeni2) { hata.textContent = 'Yeni şifreler aynı değil.'; return; }
+        $('sifKaydet').disabled = true;
+        try {
+          await sifreDegistir(eski, yeni);
+          kapat();
+          toast('Şifre değiştirildi.');
+        } catch (e) {
+          hata.textContent = (e && e.message) || 'Değiştirilemedi.';
+        } finally {
+          const b = $('sifKaydet');
+          if (b) b.disabled = false;
+        }
+      };
+      setTimeout(() => { const el = $('sifEski'); if (el) el.focus(); }, 50);
+    };
+  }
+}
+
+// Kurum içi modda Firestore'a özgü metinleri düzelt.
+(function modMetinleri() {
+  if (!dosyaModu) return;
+  const depoNotu = $('sartDepoNotu');
+  if (depoNotu) {
+    depoNotu.innerHTML = 'Dosyalar sunucu bilgisayardaki <b>veri</b> klasöründe gerçek dosya olarak saklanır; ' +
+      'yer sınırı disk kapasitesidir. Yedek için bu klasörü kopyalayın.';
+  }
+})();
+
 // Linklerin hangi adresi gösterdiğini panelde görünür kıl (web.app / firebaseapp.com / kendi alan adı).
 (function linkTabanYaz() {
-  const taban = String(cfgMod.portalTabanAdresi ? cfgMod.portalTabanAdresi() : '').replace(/^https?:\/\//, '');
+  // Kurum içi modda adres sunucunun ağ IP'sidir; internet modunda yayındaki adres.
+  const tam = dosyaModu
+    ? String(PORTAL_BASE_URL || '').replace(/\{token\}.*$/, '')
+    : String(cfgMod.portalTabanAdresi ? cfgMod.portalTabanAdresi() : '');
+  const taban = tam.replace(/^https?:\/\//, '').replace(/\/+$/, '');
   if (!taban) return;
   document.querySelectorAll('.link-taban').forEach(el => {
+    const digerleri = SUNUCU_ADRESLERI.slice(1);
     el.innerHTML = `🔗 Linkler şu adresi gösteriyor: <b>${esc(taban)}</b>`;
-    el.title = 'Panel hangi adresten açıldıysa linkler de o adresi gösterir. Yerel önizlemede ve onrender.com adresinde sabit web.app adresi kullanılır.';
+    el.title = dosyaModu
+      ? ('Servisler bu adresi kullanacak. Bu bilgisayarda başka adresler de var: ' +
+         (digerleri.length ? digerleri.join(', ') : '—') +
+         '. Servislerin açamadığı bir adres görüyorsanız sunucunun ağ IP\'sini kullanın.')
+      : 'Panel hangi adresten açıldıysa linkler de o adresi gösterir. Yerel önizlemede ve onrender.com adresinde sabit web.app adresi kullanılır.';
   });
 })();
 
@@ -2999,24 +3095,27 @@ async function renderSartList(opts = {}) {
   const eksik = donemKodlar.filter(k => !yuklu.has(kodNormal(k)));
 
   const statusEl = sartDurumEl();
-  const durumMetni = `${sartCache.length} dosya · ${fmtBytes(total)} · %${yuzde} kota` +
-    (eksik.length ? ` · ${eksik.length} kod eksik` : '');
+  const durumMetni = dosyaModu
+    ? `${sartCache.length} dosya · ${fmtBytes(total)}` + (eksik.length ? ` · ${eksik.length} kod eksik` : '')
+    : `${sartCache.length} dosya · ${fmtBytes(total)} · %${yuzde} kota` + (eksik.length ? ` · ${eksik.length} kod eksik` : '');
   sartDurumYaz(durumMetni);
 
   const ipucu = [];
   if (sartListeHatasi) ipucu.push('Liste yenilenemedi (son bilinen liste gösteriliyor):\n' + sartListeHatasi);
   if (eksik.length) ipucu.push('Şartnamesi olmayan kodlar:\n' + eksik.join(', '));
-  ipucu.push(
-    `Firestore doluluk: ${fmtBytes(depo.dolu)} / 1 GB (%${yuzde})\n` +
-    `Kalan alan: ${fmtBytes(depo.kalan)}\n` +
-    '(base64 nedeniyle dosya boyutunun ~1,33 katı yazılır)'
-  );
+  ipucu.push(dosyaModu
+    ? (`Toplam şartname boyutu: ${fmtBytes(total)}\n` +
+       'Dosyalar sunucu bilgisayardaki veri klasöründe gerçek dosya olarak saklanır;\n' +
+       'yer sınırı disk kapasitesidir. Yedek almak için veri klasörünü kopyalayın.')
+    : (`Firestore doluluk: ${fmtBytes(depo.dolu)} / 1 GB (%${yuzde})\n` +
+       `Kalan alan: ${fmtBytes(depo.kalan)}\n` +
+       '(base64 nedeniyle dosya boyutunun ~1,33 katı yazılır)'));
   if (statusEl) {
     statusEl.title = ipucu.join('\n\n');
-    statusEl.style.color = depo.oran >= 0.9 ? '#b91c1c' : (depo.oran >= 0.7 ? '#b45309' : '');
+    statusEl.style.color = (!dosyaModu && depo.oran >= 0.9) ? '#b91c1c' : ((!dosyaModu && depo.oran >= 0.7) ? '#b45309' : '');
   }
 
-  if (depo.oran >= 0.7 && !renderSartList._uyardi) {
+  if (!dosyaModu && depo.oran >= 0.7 && !renderSartList._uyardi) {
     renderSartList._uyardi = true;
     toast(`Depolama %${yuzde} dolu — ${fmtBytes(depo.kalan)} kaldı`);
   }
@@ -3598,6 +3697,8 @@ document.addEventListener('keydown', e => {
 });
 
 /* Başlangıç */
-if (configured && !auth.currentUser) {
-  showOnly('loginPanel');
+if (!configured) {
+  showOnly('setupPanel');
 }
+// Oturum durumu birazdan oturumIzle() ile çözülecek; o zamana kadar giriş
+// ekranı bile gösterilmez (gereksiz "giriş ekranı yanıp sönmesi" olmasın).

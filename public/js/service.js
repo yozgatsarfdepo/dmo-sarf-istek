@@ -1,8 +1,8 @@
 // ============================================================
 // SERVİS PORTALI
 // ============================================================
-import { configured } from './fb.js';
-import * as api from './data.js';
+import { configured, modEtiketi } from './oturum.js';
+import api from './veri-kaynagi.js';
 import {
   $, toast, esc, fmt, fmtTs, extractToken, cleanToken, tokenFromLocation, downloadObjectUrl,
   kodHucre, kodTitle, aramaNormal

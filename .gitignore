@@ -19,3 +19,7 @@ public/js/firebase-config.local.js
 
 # Gecici test dosyalari
 .tmp-*
+
+# Kurum ici modda veri klasoru (sifre ozeti, talepler, sartnameler — ASLA commit edilmez)
+veri/
+*.kilit

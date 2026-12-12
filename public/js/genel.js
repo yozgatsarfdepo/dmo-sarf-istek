@@ -5,7 +5,7 @@
 // servis linkine yönlenir; listede yoksa başvuru formunu doldurur.
 // Başvurular yönetici onayına düşer.
 
-import * as api from './data.js';
+import api from './veri-kaynagi.js';
 import { $, toast, esc, aramaNormal } from './util.js';
 
 const UNVANLAR = {
@@ -50,6 +50,13 @@ function kisiListesi(link) {
     .map(id => ({ id, ...(map[id] || {}) }))
     .filter(k => k.aktif !== false)
     .sort((a, b) => TR.compare(String(a.ad || ''), String(b.ad || '')));
+}
+
+// Linki okur. İnternet modunda Firestore belgesi herkese açıktır; kurum içi
+// modda aynı bilgiyi yerel sunucu kimliksiz olarak verir.
+async function linkOku() {
+  if (typeof api.genelLinkOku === 'function') return api.genelLinkOku(STATE.kod);
+  return api.getGenelLink(STATE.kod);
 }
 
 function altSatir(k) {
@@ -268,11 +275,11 @@ async function boot() {
   }
 
   try {
-    const link = await api.getGenelLink(STATE.kod);
+    STATE.link = await linkOku();
+    const link = STATE.link;
     if (!link) { hataGoster('Bu bağlantı silinmiş veya hiç var olmamış.'); return; }
     if (link.aktif === false) { hataGoster('Bu bağlantı yönetici tarafından kapatılmış.'); return; }
 
-    STATE.link = link;
     STATE.kisiler = kisiListesi(link);
 
     $('linkAd').textContent = link.ad || 'Personel Girişi';
@@ -299,15 +306,14 @@ async function boot() {
     $('okKapat').onclick = () => {
       panelGoster('secPanel');
       $('kisiAra').value = '';
-      api.getGenelLink(STATE.kod).then(l => {
+      linkOku().then(l => {
         if (!l) return;
         STATE.link = l;
         STATE.kisiler = kisiListesi(l);
         metaYaz();
         listeyiCiz();
         sonChipCiz();
-      }).catch(() => {});
-    };
+      }).catch(() => {});    };
   } catch (e) {
     const detay = api.firebaseHata ? api.firebaseHata(e) : (e && e.message ? e.message : e);
     hataGoster('Bağlantı okunamadı: ' + detay);

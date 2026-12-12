@@ -27,17 +27,19 @@
 <!-- ================= GİRİŞ ================= -->
 <div id="loginPanel" class="card login-wrap hidden">
   <h2>🔐 Yönetici Girişi</h2>
-  <p class="hint">Firebase Authentication (E-posta / Şifre) hesabınızla giriş yapın.</p>
+  <p class="hint" id="loginModHint">Firebase Authentication (E-posta / Şifre) hesabınızla giriş yapın.</p>
   <form id="loginForm" autocomplete="on">
-    <label for="loginEmail">E-posta</label>
-    <input type="email" id="loginEmail" autocomplete="username" placeholder="admin@kurum.com">
+    <div id="loginEmailWrap">
+      <label for="loginEmail">E-posta</label>
+      <input type="email" id="loginEmail" autocomplete="username" placeholder="admin@kurum.com">
+    </div>
     <label for="loginPass">Şifre</label>
     <input type="password" id="loginPass" autocomplete="current-password" placeholder="••••••••">
     <button class="btn" type="submit" id="loginBtn">Giriş Yap</button>
     <button type="button" class="btn btn-gray" id="forgotBtn">Şifremi Unuttum</button>
   </form>
   <p class="hint" id="loginError" style="color:#b91c1c; font-weight:600; margin-top:8px;"></p>
-  <p class="hint">Hesap yoksa Firebase Konsolu → Authentication → Kullanıcılar bölümünden oluşturun ve <b>firestore.rules</b> içindeki e-posta listesine ekleyin.</p>
+  <p class="hint" id="loginModAlt">Hesap yoksa Firebase Konsolu → Authentication → Kullanıcılar bölümünden oluşturun ve <b>firestore.rules</b> içindeki e-posta listesine ekleyin.</p>
 </div>
 
 <!-- ================= UYGULAMA ================= -->
@@ -49,7 +51,7 @@
         <span class="st-ico" aria-hidden="true">«</span><span class="st-txt">Menüyü gizle</span><span class="st-kisa">Menü</span>
       </button>
       🛠️ A Grubu Sarf İstek <span class="tag">Admin</span>
-      <span class="tag tag-surum" id="surumEtiket" title="Yüklü sürüm — güncel değilse Ctrl+F5">v2.2</span>
+      <span class="tag tag-surum" id="surumEtiket" title="Yüklü sürüm — güncel değilse Ctrl+F5">v3.0</span>
     </div>
     <div class="tools">
       <button class="btn btn-sm btn-gray" id="sartBtn" title="Şartname dosyaları (yükle, ara, sil)">📄 Şartnameler <span id="sartBadgeTop" class="tag-sayi">0</span></button>
@@ -59,6 +61,7 @@
     </div>
     <div class="user">
       <span id="userEmail"></span>
+      <button class="btn btn-sm btn-gray hidden" id="sifreBtn" title="Yönetici şifresini değiştir">🔑 Şifre</button>
       <button class="btn btn-sm btn-gray" id="logoutBtn">Çıkış</button>
     </div>
   </div>
@@ -275,7 +278,7 @@
       Kod, <b>dosya adından</b> veya <b>klasör adından</b> bulunur:
       <b>SMT1044/derin cerrahi.docx</b> · <b>SMT123-Şartname.docx</b><br>
       Alt klasörler taranır; kod yoksa dosya atlanır (liste sonunda gösterilir).
-      Dosyalar Firestore'da saklanır — 1 GB ücretsiz, kredi kartı gerekmez.
+      <span id="sartDepoNotu">Dosyalar Firestore'da saklanır — 1 GB ücretsiz, kredi kartı gerekmez.</span>
     </div>
   </div>
 </div>

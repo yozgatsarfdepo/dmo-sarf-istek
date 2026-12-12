@@ -28,6 +28,10 @@ public/                     → Yayınlanan klasör (Firebase Hosting "public")
   js/firebase-config.js     → ⚠️ Firebase ayarlarınızı + PORTAL_BASE_URL'i buraya yazacaksınız
   js/fb.js                  → SDK başlatma
   js/data.js                → Firestore veri katmanı (şartnameler dahil)
+  js/data-dosya.js          → Dosya (kurum içi) veri katmanı — aynı 53 fonksiyon, /api/* üzerinden
+  js/veri-kaynagi.js        → Mod seçici: /api/saglik yanıt verirse dosya, vermezse Firestore
+  js/veri-ortak.js          → İki modun paylaştığı saf yardımcılar (Firebase importu yok)
+  js/oturum.js              → Yönetici oturumu (Firebase Auth veya yerel şifre)
   js/util.js                → yardımcılar
   js/print.js               → sayfalı yazdırma (yinelenen başlık + n/N sayfa numarası)
   js/admin.js               → Admin paneli mantığı
@@ -38,7 +42,8 @@ functions/s/[[token]].js    → (yalnızca Cloudflare) /s/<token> kısa linki
 firestore.rules             → ⚠️ Yönetici e-postanızı buraya yazacaksınız
 firebase.json               → Hosting yönlendirmeleri + başlıklar + kural dağıtımı
 .firebaserc                 → Varsayılan proje (dmo-sarf-ist)
-sunucu.js                   → Kurum içi (LAN) sunucu — bağımlılıksız, ortak klasörden yayın
+veri-sunucu.js              → Kurum içi sunucu: statik yayın + /api/* + canlı olaylar (bağımlılık yok)
+veri-depo.js                → Dosya tabanlı veri deposu (atomik yazma, kilit, yedek ZIP)
 .github/workflows/firebase-hosting.yml → push'ta otomatik yayın (isteğe bağlı)
 netlify.toml                → (eski) Netlify yapılandırması, arşiv
 legacy-apps-script/         → Eski Google Apps Script sürümü (arşiv)
@@ -461,36 +466,61 @@ Firebase Authentication, `localhost` alan adına izin verir; ek ayar gerekmez.
 hazır gelir — yeni alan adı eklerseniz **Authentication → Settings → Authorized domains**
 listesine eklemeyi unutmayın.
 
-### Kurum ağı bir alan adını engelliyorsa
+### Kurum ağı bir alan adını engelliyorsa — çift arka uç (v3.0)
 
-Kurum ağı `*.web.app` ve `*.firebaseapp.com` adreslerini engelliyorsa en garantili yol
-**programı kurum içindeki bir bilgisayardan (ortak klasörden) yayınlamaktır**. Veriler
-Firestore'da kalır; yalnızca programın dosyaları LAN'dan sunulur.
+Kurum bilgisayarları `dmo-sarf-ist.web.app`, `*.firebaseapp.com`, `onrender.com` ve
+`gstatic.com` adreslerine çıkamıyorsa program **tamamen kurum içinde** çalışabilir.
 
-#### A) Ortak klasörden yayın (önerilen — alan adı gerekmez)
+Aynı kod tabanı iki arka ucu destekler; hangisinin kullanılacağına program **kendisi**
+karar verir:
 
-1. Depoyu bir bilgisayara (sunucu olacak makineye) kopyalayın, örneğin `C:\DMO\`.
-   Klasörü doğrudan ortak klasörde de tutabilirsiniz (`\\SUNUCU\Paylasim\DMO\`).
-2. O bilgisayarda **Node.js** kurulu olmalı (deploy için zaten gerekiyor).
-3. Sunucuyu başlatın:
+| | İnternet modu | Kurum içi mod |
+|---|---|---|
+| Veri | Firestore (bulut) | Sunucu bilgisayardaki **klasör** (JSON + gerçek dosyalar) |
+| Program dosyaları | Firebase Hosting | Aynı Node sunucusu (LAN) |
+| Erişim | `https://dmo-sarf-ist.web.app` | `http://192.168.1.50:8080` |
+| Giriş | Firebase Auth (e-posta) | Yerel şifre (varsayılan **`admin`**) |
+| Dış istek | gstatic / firestore | **Hiçbiri** (ölçüldü: 0 harici istek) |
+
+**Nasıl seçilir?** Sayfa açılırken `GET /api/saglik` çağrılır.
+- Yanıt gelirse → **dosya modu** (`data-dosya.js`)
+- Yanıt gelmezse → **Firestore** (`data.js`)
+
+Firestore modülü yalnızca gerektiğinde (dinamik `import`) yüklendiği için kurum ağında
+`gstatic.com`'a hiç istek gitmez; engel yüzünden program yavaşlamaz veya açılmaz.
+
+```
+js/veri-kaynagi.js  →  /api/saglik var mı?
+                        ├── evet → js/data-dosya.js  (fetch /api/*)
+                        └── hayır → js/data.js       (Firestore)
+```
+
+#### A) Kurulum (sunucu bilgisayarda, 1 kez)
+
+1. Depoyu sunucu bilgisayara kopyalayın, ör. `C:\DMO\`. **Node.js** kurulu olmalı.
+2. Sunucuyu başlatın:
 
    ```powershell
    cd C:\DMO
-   npm run lan            # = node sunucu.js    (varsayılan port 8080)
-   node sunucu.js 80      # standart port (yönetici izni gerekir)
+   npm run veri                          # veri: C:\DMO\veri, port 8080
+   node veri-sunucu.js 8080 "D:\DMO-veri"    # veri klasörü başka diskte
+   node veri-sunucu.js 8080 "\\SUNUCU\Paylasim\DMO-veri"   # ağ paylaşımı
    ```
 
-4. Ekranda yazan **ağ adresini** diğer bilgisayarlar tarayıcıya yazar:
+3. Ekranda yazan adreslerden birini diğer bilgisayarlar tarayıcıya yazar:
 
    ```
-   DMO Sarf İstek — kurum içi sunucu hazır
-   Bu bilgisayar   : http://localhost:8080/
-   Ağdaki adres    : http://192.168.1.50:8080/   (Ethernet)
+   Bu bilgisayar : http://localhost:8080/
+   Ağdaki adres  : http://192.168.1.50:8080/   (Ethernet)
+   Ağdaki adres  : http://10.0.0.14:8080/      (Wi-Fi)
+   Veri klasörü  : C:\DMO\veri
+   İlk şifre     : admin   (girişten sonra değiştirin!)
    ```
 
-5. Windows güvenlik duvarı sorarsa **özel ağlarda izin ver** deyin.
-6. İlk açılışta bir kez: **Windows Defender Güvenlik Duvarı → Gelen Kuralları → Yeni Kural
-   → Bağlantı Noktası → TCP → 8080 → İzin ver**.
+4. İlk giriş: şifre **`admin`**. Panelden **Şifre Değiştir** ile değiştirin
+   (veya sunucu kapalıyken: `npm run sifre "YeniSifre123"`).
+5. Windows güvenlik duvarı sorarsa **özel ağlarda izin ver** deyin. Sorulmadıysa:
+   *Güvenlik Duvarı → Gelen Kuralları → Yeni Kural → Bağlantı Noktası → TCP → 8080 → İzin ver*.
 
 | Adres | Sonuç |
 |---|---|
@@ -499,55 +529,89 @@ Firestore'da kalır; yalnızca programın dosyaları LAN'dan sunulur.
 | `http://192.168.1.50:8080/genel?kod=…` | Personel girişi |
 | `http://192.168.1.50:8080/s/<token>` | Kısa link biçimi |
 
-Sunucu, Firebase Hosting ile **aynı yönlendirmeleri** yapar; linkler de açıldıkları adresi
-gösterdiği için (`PORTAL_BASE_URL = location.origin + …`) paneldeki 📋 düğmeleri otomatik
-olarak LAN adresli link üretir.
+Paneldeki 📋 düğmeleri **otomatik olarak sunucunun ağ adresini** kullanır. Panel
+`localhost` ile açılmış olsa bile linkler `http://192.168.1.50:8080/...` biçiminde üretilir
+(fare imleciyle üstüne gelince diğer ağ adreslerini de gösterir).
 
-> **Ölçüldü:** LAN sunucusunda `/`, `/service?token=`, `/genel?kod=`, `/s/<token>`,
-> `/service.html?token=`, `js/*.js`, `css/*.css`, `vendor/xlsx…` hepsi **200**;
-> bilinmeyen yol **404**. Aynı makineden admin girişi ve 3 dönem sorunsuz açıldı.
+#### B) Veri klasörünü nereye koyalım?
 
-**Otomatik başlasın (isteğe bağlı):** `shell:startup` klasörüne kısayol koyun
-(`Win+R` → `shell:startup`), hedef:
-`cmd /c "cd /d C:\DMO && node sunucu.js 8080"`.
+| Yer | Ne zaman | Not |
+|---|---|---|
+| Sunucu bilgisayarın yerel diski (`C:\DMO\veri`) | **Önerilen** | En hızlı; yedek için klasörü kopyalayın |
+| Ağ paylaşımı (`\\SUNUCU\Paylasim\DMO-veri`) | Sunucu programı başka bilgisayarda çalışacaksa | Klasörde tek `.kilit` dosyası tutulur (aynı anda 2 sunucu açılamaz) |
+
+> **Önemli:** Veri klasörünü **doğrudan ortak klasörden tarayıcıya açamazsınız** —
+> tarayıcılar paylaşılan klasöre yazamaz. Yazma işini mutlaka `veri-sunucu.js` yapar.
+> Bu yüzden küçük bir sunucu programı vardır (bağımlılık yok, `npm install` gerekmez).
+
+#### C) Yedekleme
+
+- **Otomatik ZIP:** `http://192.168.1.50:8080/api/yedek` (yönetici oturumu ile) —
+  dönemler, malzemeler, talepler, şartname dosyaları, günlük ve ayarlar tek ZIP'te.
+- **Manuel:** veri klasörünü (`C:\DMO\veri`) olduğu gibi kopyalayın.
+  İçinde `donemler/`, `istekler/`, `sartnameler/`, `gunluk/`, `yedek/` ve `ayarlar.json` var.
+
+#### D) Mevcut (internet) verisini kurum içi moda taşımak
+
+İki mod **ayrı** veri tutar; dosya modu boş başlar. Taşıma için:
+
+1. Excel dosyalarını **2 · Excel** kartından yeniden yükleyin (dönem adı + ihale süresi aynı).
+2. Servis linklerini **3 · Servisler** kartından yeniden oluşturun; genel linki
+   **4 · Genel Link** kartından oluşturun (eski kişileri **Excel'den toplu yükleme** ile taşıyabilirsiniz).
+3. Şartnameleri tek seferde: **📄 Şartnameler → 📁 Klasör Seç** ile klasörü seçin
+   (alt klasörler dahil, 591 dosya tek işlemde; dosya adından SMT kodu bulunur).
+
+> Eski veriler silinmez; internet modu (`dmo-sarf-ist.web.app`) çalışmaya devam eder.
+
+#### E) Kurumda yapılacak 3 test (5 dakika)
+
+| Test | Adres | Kurum içi modda beklenen |
+|---|---|---|
+| 1 | `http://<sunucu-ip>:8080/` | Açılır, giriş ekranı gelir |
+| 2 | `http://<sunucu-ip>:8080/api/saglik` | `{"ok":true,"mod":"dosya",…}` |
+| 3 | Tarayıcı **Geliştirici Araçları → Ağ** | Hiçbir harici alan adı isteği yok |
+
+Ölçülen sonuç: admin paneli açılışında **16 istek**, hepsi `http://<sunucu>:8080/...`;
+**harici istek: 0**.
+
+#### F) Otomatik başlatma (isteğe bağlı)
+
+`Win+R` → `shell:startup` klasörüne kısayol koyun, hedef:
+
+```
+cmd /c "cd /d C:\DMO && node veri-sunucu.js 8080"
+```
+
 Sunucu bilgisayar uykuya geçmesin: *Güç ve uyku ayarları → Uyku: Hiçbir zaman*.
 
-> **Dosya güncellemesi:** Program dosyaları ortak klasördeyse yeni sürümü **yalnızca bir kez**
-> kopyalamak yeterli; tüm bilgisayarlar aynı dosyaları kullanır. Güncelleme sonrası
-> `Ctrl+F5` ile yenilemek yeterlidir (sunucu `no-cache` başlığı gönderir).
+#### G) Ölçülen eşzamanlılık ve hız (dosya modu)
 
-#### B) Alternatifler
+| Ölçüm | Sonuç |
+|---|---|
+| 3.570 malzeme yazma | **52 ms** |
+| 3.570 malzeme okuma | **36 ms** |
+| 20 paralel talep yazımı | **119 ms · 20/20 korundu** |
+| Tek hücre yazımı | ~3 ms (**~300 yazma/sn**) |
+| Sayfa açılışı (dönem listesi) | **< 100 ms** |
+| Yedek ZIP (şartnameler dahil) | < 1 sn |
 
-| Seçenek | Yapılan | Sonuç adres | Not |
-|---|---|---|---|
-| Kendi alan adınız | Firebase Hosting → **Add custom domain** (+DNS) | `https://sarf.kurumadresiniz.com` | Alan adı satın almak gerekir; en kalıcı çözüm |
-| GitHub Pages | Depo → Settings → Pages | `https://yozgatsarfdepo.github.io/…` | Yalnızca **kök yol** çalışır (depo adı `<kullanıcı>.github.io` olmalı); `github.io` da engelli olabilir |
-| Firebase Hosting (mevcut) | `npm run deploy:hosting` | `https://dmo-sarf-ist.web.app` | Engelli |
+> **Eski hatanın düzeltmesi:** Firestore sürümünde tüm `istekler` haritası yeniden
+> yazılıyordu; iki bilgisayar aynı anda yazınca biri diğerini **eziyordu**. Artık hem
+> Firestore'da (`FieldPath` ile tek alan) hem dosya modunda (sunucuda tek yazma kuyruğu)
+> kayıp yok.
 
-> Alan adı engellemesi **tarayıcı tarafında** da olabilir: sayfa hiç açılmıyorsa
-> "engelli/blocked" uyarısı görürsünüz.
+#### H) Dosya güncellemesi
 
-#### Kurumda yapılacak 3 test (5 dakika)
+Program dosyaları sunucu klasöründeyse yeni sürümü **yalnızca bir kez** kopyalamak yeterli.
+Güncelleme sonrası tarayıcıda `Ctrl+F5` (sunucu `no-cache` başlığı gönderir).
 
-Hangi yolun çalıştığını kesinleştirmek için tarayıcıda sırayla deneyin:
+#### I) Alternatifler (dosya modu kullanılamıyorsa)
 
-| Test | Adres | Neyi ölçer |
+| Seçenek | Yapılan | Sonuç adres |
 |---|---|---|
-| 1 | `https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js` | Firebase SDK indirilebiliyor mu (**zorunlu**) |
-| 2 | `https://firestore.googleapis.com/` (JSON hata sayfası döner) | Veritabanı erişimi (**zorunlu**) |
-| 3 | `http://<sunucu-ip>:8080/` | LAN yayını |
-
-- 1 veya 2 açılmıyorsa: uygulama hiçbir yoldan veri okuyamaz. Bu durumda SDK'yı ve
-  bağlantıyı kurum ağına açtırmak gerekir (BT birimine `gstatic.com`,
-  `firestore.googleapis.com`, `identitytoolkit.googleapis.com` için izin).
-- 1 ve 2 açılıyor, 3 açılıyorsa: **A yöntemi çalışır**, başka bir şey gerekmez.
-
-#### Yönetici girişi LAN adresinden
-
-E-posta/şifre girişi `authDomain` kullanmaz; LAN adresinden giriş normalde sorunsuz çalışır
-(ölçüldü). Yine de garanti için Firebase Console → **Authentication → Settings →
-Authorized domains** listesine sunucunun adresini ekleyebilirsiniz (IP adresi kabul
-edilmezse boş verin, gerekmiyor).
+| Kendi alan adınız | Firebase Hosting → **Add custom domain** | `https://sarf.kurumadresiniz.com` |
+| GitHub Pages | Depo → Settings → Pages | `https://yozgatsarfdepo.github.io/…` (yalnızca kök yol) |
+| Firebase Hosting (mevcut) | `npm run deploy:hosting` | `https://dmo-sarf-ist.web.app` |
 
 ---
 
